@@ -1,9 +1,7 @@
 const DuelRoom = require("../models/DuelRoom");
 const DuelStats = require("../models/DuelStats");
 const Problem = require("../models/problemschema");
-const { getLanguageById, submitBatch, submitToken } = require("../utils/probelmutlity");
-const { buildFullCode } = require("../controller/userproblem");
-const { calculateElo } = require("../utils/eloCalculator");
+const { submissionQueue } = require("../queues/submissionQueue");
 
 // ─── Generate random 6-char room code ────────────────────────────────────────
 const generateRoomCode = () => {
@@ -164,135 +162,34 @@ const submitDuelCode = async (req, res) => {
     );
     if (!driverEntry) return res.status(400).json({ message: `No driver code for: ${language}` });
 
-    const fullCode = buildFullCode(code, driverEntry.code, language);
-    const languageId = getLanguageById(language);
-
-    const submissions = problem.hiddenTestCases.map((tc) => ({
-      source_code: fullCode,
-      language_id: languageId,
-      stdin: tc.input,
-      expected_output: tc.output.trim()
-    }));
-
-    const submitResult = await submitBatch(submissions);
-    const tokens = submitResult.map((v) => v.token);
-    const testResult = await submitToken(tokens);
-
-    let testCasesPassed = 0;
-    let runtime = 0;
-    let memory = 0;
-
-    for (const test of testResult) {
-      if (test.status_id === 3) {
-        testCasesPassed++;
-        runtime += parseFloat(test.time || 0);
-        memory = Math.max(memory, test.memory || 0);
-      }
-    }
-
-    const totalTestCases = problem.hiddenTestCases.length;
-    const allPassed = testCasesPassed === totalTestCases;
-
-    const isPlayer1 = duelRoom.player1.userId.toString() === userId.toString();
-    const playerKey = isPlayer1 ? 'player1' : 'player2';
-
-    duelRoom[playerKey].testCasesPassed = testCasesPassed;
-    duelRoom[playerKey].totalTestCases = totalTestCases;
-    duelRoom[playerKey].runtime = runtime;
-    duelRoom[playerKey].memory = memory;
-    duelRoom[playerKey].code = code;
-    duelRoom[playerKey].language = language;
-    duelRoom[playerKey].submittedAt = new Date();
-
-    const io = req.app.get("io");
-
-    // Live progress broadcast — frontend renders opponent's progress bar from this
-    io.to(duelRoom.roomCode).emit("duel:progress", {
-      userId,
-      testCasesPassed,
-      total: totalTestCases,
-      percent: Math.round((testCasesPassed / totalTestCases) * 100), // ✅ NEW: convenience field for progress bar UI
-      allPassed
-    });
-
-    // Save this player's own fields first
-    await duelRoom.save();
-
-    // Atomic: only ONE request can move the room to 'finished'
-    const loserKey = isPlayer1 ? 'player2' : 'player1';
-    const claimed = allPassed && await DuelRoom.findOneAndUpdate(
-      { _id: duelRoom._id, status: 'active' },
-      {
-        $set: {
-          status: 'finished',
-          winnerId: userId,
-          finishedAt: new Date(),
-          [`${playerKey}.status`]: 'won',
-          [`${loserKey}.status`]: 'lost'
-        }
-      },
-      { new: true }
+    // One pending duel job per player per room
+    const job = await submissionQueue.add(
+      "duel",
+      { roomId, userId: me, code, language, submittedAt: Date.now() },
+      { deduplication: { id: `duel-${roomId}-${me}` } }
     );
 
-    if (claimed) {
-      const loserId = duelRoom[loserKey]?.userId;
-      if (loserId) {
-        const [winnerStats, loserStats] = await Promise.all([
-          getOrCreateStats(userId),
-          getOrCreateStats(loserId)
-        ]);
+    res.status(202).json({ jobId: job.id, status: "pending" });
 
-        // ✅ CHANGED: pass problem.difficulty for weighted ELO
-        const { newWinnerRating, newLoserRating, winnerGain, loserLoss, kFactorUsed } =
-          calculateElo(winnerStats.rating, loserStats.rating, problem.difficulty);
+  } catch (err) {
+    res.status(500).json({ message: "Internal Server Error", error: err.message });
+  }
+};
 
-        winnerStats.rating = newWinnerRating;
-        winnerStats.bestRating = Math.max(winnerStats.bestRating, newWinnerRating);
-        winnerStats.wins += 1;
-        winnerStats.totalDuels += 1;
-        winnerStats.winStreak += 1;
-        await winnerStats.save();
-
-        loserStats.rating = Math.max(0, newLoserRating);
-        loserStats.losses += 1;
-        loserStats.totalDuels += 1;
-        loserStats.winStreak = 0;
-        await loserStats.save();
-
-        io.to(duelRoom.roomCode).emit("duel:finished", {
-          winnerId: userId,
-          winnerGain,
-          loserLoss,
-          runtime,
-          memory,
-          testCasesPassed,
-          totalTestCases,
-          difficulty: problem.difficulty, // ✅ NEW
-          kFactorUsed // ✅ NEW
-        });
-
-        return res.status(200).json({
-          accepted: true,
-          won: true,
-          testCasesPassed,
-          totalTestCases,
-          runtime,
-          memory,
-          ratingChange: `+${winnerGain}`,
-          newRating: newWinnerRating
-        });
-      }
+// ─── POLL THE RESULT OF A QUEUED DUEL SUBMISSION ─────────────────────────────
+const getDuelJob = async (req, res) => {
+  try {
+    const job = await submissionQueue.getJob(req.params.jobId);
+    if (!job || job.data.userId !== req.result._id.toString()) {
+      return res.status(404).json({ message: "Submission not found" });
     }
 
-    res.status(200).json({
-      accepted: allPassed,
-      won: false,
-      testCasesPassed,
-      totalTestCases,
-      runtime,
-      memory
-    });
-
+    const state = await job.getState();
+    if (state === "completed") return res.status(200).json(job.returnvalue);
+    if (state === "failed") {
+      return res.status(502).json({ message: "Judge is unavailable. Please submit again." });
+    }
+    res.status(202).json({ status: "pending" });
   } catch (err) {
     res.status(500).json({ message: "Internal Server Error", error: err.message });
   }
@@ -494,6 +391,7 @@ module.exports = {
   createDuel,
   joinDuel,
   submitDuelCode,
+  getDuelJob,
   getDuelRoom,
   getDuelStats,
   getDuelLeaderboard,

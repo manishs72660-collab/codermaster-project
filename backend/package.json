@@ -8,11 +8,14 @@
   "main": "src/index.js",
   "scripts": {
     "dev": "nodemon src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "worker": "node src/worker.js",
+    "test:pipeline": "node tests/pipeline.test.js"
   },
   "dependencies": {
     "@google/genai": "^2.6.0",
     "@socket.io/redis-adapter": "^8.3.0",
+    "@socket.io/redis-emitter": "^5.1.0",
     "axios": "^1.16.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^6.5.0",
@@ -29,10 +32,13 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.1",
     "multer": "^2.2.0",
-    "nodemailer": "^8.0.11",
+    "nodemailer": "^11.3.0",
     "pdf-parse": "^2.4.5",
     "redis": "^5.12.1",
     "socket.io": "^4.8.3",
     "validator": "^13.15.35"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

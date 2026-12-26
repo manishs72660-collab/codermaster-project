@@ -1,6 +1,9 @@
-const axios = require('axios');
+const axios = require("axios");
 
-const BASE_URL = "https://ce.judge0.com";
+const BASE_URL = process.env.JUDGE0_URL || "https://ce.judge0.com";
+const BATCH_LIMIT = 20;       // Judge0 CE default max batch size
+const REQUEST_TIMEOUT = 15000;
+const MAX_POLLS = 30;         // about 30s, then fail so the job can retry
 
 const getLanguageById = (lang) => {
   const language = {
@@ -14,38 +17,46 @@ const getLanguageById = (lang) => {
   return id;
 };
 
-const submitBatch = async (submissions) => {
-  const options = {
-    method: 'POST',
-    url: `${BASE_URL}/submissions/batch`,
-    params: { base64_encoded: 'false' },
-    headers: { 'Content-Type': 'application/json' },
-    data: { submissions }
-  };
-  const response = await axios.request(options);
-  return response.data;
+const chunk = (items, size) => {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
 };
 
-const waiting = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const submitBatch = async (submissions) => {
+  const results = [];
+  for (const part of chunk(submissions, BATCH_LIMIT)) {
+    const response = await axios.post(
+      `${BASE_URL}/submissions/batch`,
+      { submissions: part },
+      { params: { base64_encoded: "false" }, timeout: REQUEST_TIMEOUT }
+    );
+    results.push(...response.data);
+  }
+  return results;
+};
 
-const submitToken = async (resultToken) => {
-  const options = {
-    method: 'GET',
-    url: `${BASE_URL}/submissions/batch`,
-    params: {
-      tokens: resultToken.join(","),
-      base64_encoded: 'false',
-      fields: '*'
-    }
-  };
+const waiting = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  while (true) {
-    const response = await axios.request(options);
-    const result = response.data;
-    const isResultObtained = result.submissions.every((r) => r.status_id > 2);
-    if (isResultObtained) return result.submissions;
+const pollBatch = async (tokens) => {
+  for (let attempt = 0; attempt < MAX_POLLS; attempt++) {
+    const response = await axios.get(`${BASE_URL}/submissions/batch`, {
+      params: { tokens: tokens.join(","), base64_encoded: "false", fields: "*" },
+      timeout: REQUEST_TIMEOUT,
+    });
+    const { submissions } = response.data;
+    if (submissions.every((r) => r.status_id > 2)) return submissions;
     await waiting(1000);
   }
+  throw new Error("Judge0 timed out");
+};
+
+const submitToken = async (tokens) => {
+  const results = [];
+  for (const part of chunk(tokens, BATCH_LIMIT)) {
+    results.push(...(await pollBatch(part)));
+  }
+  return results;
 };
 
 // Judge0 status ids: 3 = Accepted, 4 = Wrong Answer, 5 = TLE,

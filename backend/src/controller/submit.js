@@ -3,7 +3,7 @@ const Submission = require("../models/Submission");
 const { getLanguageById, submitBatch, submitToken } = require("../utils/probelmutlity");
 const userProblem = require("../models/Userdetail");
 const { buildFullCode } = require("./userproblem");
-const submissionQueue = require("../queues/submissionQueue"); // 🔥 Naya Import
+const { submissionQueue } = require("../queues/submissionQueue");
 
 // ==========================================
 // 🔥 STEP 3 UPDATED: ASYNC QUEUE SUBMISSION
@@ -40,15 +40,17 @@ const submitCode = async (req, res) => {
       problemTitle: problem.title,
     });
 
-    // 2. BullMQ Queue me Job add karo (Background Worker handle karega)
-    await submissionQueue.add('process-code', {
-        submissionId: submittedResult._id,
-        problemId,
-        userId,
-        code,
-        language,
-        socketId: req.headers['x-socket-id'] || null, // Frontend apna socket ID bhejega
-    });
+    // 2. Queue the job; if Redis is down, don't leave it "pending"
+    try {
+      await submissionQueue.add(
+        "practice",
+        { submissionId: submittedResult._id, problemId, userId, code, language },
+        { jobId: `practice-${submittedResult._id}` }
+      );
+    } catch (err) {
+      await Submission.updateOne({ _id: submittedResult._id }, { status: "error" });
+      throw err;
+    }
 
     // 3. Turant response de do (Judge0 ka wait mat karo)
     return res.status(202).json({

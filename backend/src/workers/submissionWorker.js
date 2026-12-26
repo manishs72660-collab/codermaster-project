@@ -1,105 +1,67 @@
-const { Worker } = require('bullmq');
-const Problem = require('../models/problemschema');
-const Submission = require('../models/Submission');
-const userProblem = require('../models/Userdetail');
-const { getLanguageById, submitBatch, submitToken, getVerdict } = require('../utils/probelmutlity');
-const { buildFullCode } = require('../controller/userproblem');
+const { Worker } = require("bullmq");
+const connection = require("../config/queueConnection");
+const { QUEUE_NAME, submissionQueue, deadLetterQueue } = require("../queues/submissionQueue");
+const processors = require("../services/processors");
+const Submission = require("../models/Submission");
+const ContestSubmission = require("../models/ContestSubmission");
 
-const connection = {
-  host: process.env.REDISH_HOST,
-  port: 15248,
-  password: process.env.REDISH_KEY,
-  username: "default",
-  maxRetriesPerRequest: null,
-};
+const STUCK_AFTER_MS = 10 * 60 * 1000;
 
-const submissionWorker = new Worker('code-submission', async (job) => {
-    const { submissionId, problemId, userId, code, language, socketId } = job.data;
+// Safety net: submissions left "pending" with no live job get marked as error
+async function sweepStuck() {
+  const before = new Date(Date.now() - STUCK_AFTER_MS);
+  for (const [name, Model] of [["practice", Submission], ["contest", ContestSubmission]]) {
+    const stuck = await Model.find({ status: "pending", createdAt: { $lt: before } })
+      .select("_id userId")
+      .limit(100);
 
-    try {
-        const problem = await Problem.findById(problemId);
-        if (!problem) throw new Error('Problem not found');
+    for (const doc of stuck) {
+      const job = await submissionQueue.getJob(`${name}-${doc._id}`);
+      const state = job && (await job.getState());
+      if (["waiting", "active", "delayed", "prioritized"].includes(state)) continue;
 
-        const driverEntry = problem.driverCode?.find(
-            (d) => d.language.toLowerCase() === language.toLowerCase()
-        );
-        if (!driverEntry) throw new Error(`No driver code for language: ${language}`);
-
-        const fullCode = buildFullCode(code, driverEntry.code, language);
-        const languageId = getLanguageById(language);
-
-        const submissions = problem.hiddenTestCases.map((testcase) => ({
-            source_code: fullCode,
-            language_id: languageId,
-            stdin: testcase.input,
-            expected_output: testcase.output.trim(), // 🔥 Space fix
-        }));
-
-        const submitResult = await submitBatch(submissions);
-        const resultToken = submitResult.map((value) => value.token);
-        const testResult = await submitToken(resultToken);
-
-        let testCasesPassed = 0;
-        let runtime = 0;
-        let memory = 0;
-        const { status, errorMessage } = getVerdict(testResult);
-
-        for (const test of testResult) {
-            // Judge0 status 3 = Accepted
-            if (test.status_id === 3) {
-                testCasesPassed++;
-                runtime += parseFloat(test.time || 0);
-                memory = Math.max(memory, test.memory || 0);
-            }
-        }
-
-        const submittedResult = await Submission.findById(submissionId);
-        if (submittedResult) {
-            submittedResult.status = status;
-            submittedResult.testCasesPassed = testCasesPassed;
-            submittedResult.errorMessage = errorMessage;
-            submittedResult.runtime = runtime;
-            submittedResult.memory = memory;
-            await submittedResult.save();
-
-            if (status === "accepted") {
-                const isPresent = await userProblem.exists({ userId, problemId });
-                if (!isPresent) {
-                    await userProblem.create({
-                        userId,
-                        problemId,
-                        status: "accepted",
-                        difficulty: problem.difficulty,
-                    });
-                }
-            }
-        }
-
-        const io = global.io; 
-        const payload = {
-            submissionId,
-            accepted: status === "accepted",
-            totalTestCases: problem.hiddenTestCases.length,
-            passedTestCases: testCasesPassed,
-            runtime,
-            memory,
-            errorMessage
-        };
-
-        // 🔥 FRONTEND KO RESULT BHEJO (Dono tariko se try karega)
-        if (io) {
-            if (socketId) {
-                io.to(socketId).emit('submission_result', payload); // Agar frontend ne ID bheji hai
-            }
-            io.to(`user-${userId}`).emit('submission_result', payload); // Fallback room
-        }
-
-        return { success: true, status };
-
-    } catch (error) {
-        console.error(`Error processing submission ${submissionId}:`, error);
-        throw error; 
+      await processors.onFinalFailure(name, {
+        submissionId: doc._id,
+        userId: String(doc.userId),
+      });
     }
-}, { connection, concurrency: 10 });
+  }
+}
 
-module.exports = submissionWorker;
+function startWorker() {
+  const worker = new Worker(
+    QUEUE_NAME,
+    async (job) => {
+      const processor = processors[job.name];
+      if (!processor) throw new Error(`Unknown job type: ${job.name}`);
+      return processor(job.data);
+    },
+    { connection, concurrency: Number(process.env.WORKER_CONCURRENCY) || 5 }
+  );
+
+  worker.on("failed", async (job, err) => {
+    console.error(`Job ${job?.id} failed:`, err.message);
+    if (!job || job.attemptsMade < job.opts.attempts) return; // will retry
+    try {
+      await deadLetterQueue.add(job.name, { ...job.data, reason: err.message });
+      await processors.onFinalFailure(job.name, job.data);
+    } catch (e) {
+      console.error("Dead-letter handling failed:", e.message);
+    }
+  });
+  worker.on("error", (err) => console.error("Worker error:", err.message));
+
+  const sweeper = setInterval(
+    () => sweepStuck().catch((e) => console.error("Sweeper error:", e.message)),
+    5 * 60 * 1000
+  );
+
+  // Graceful shutdown: stop the sweeper and wait for running jobs
+  worker.shutdown = async () => {
+    clearInterval(sweeper);
+    await worker.close();
+  };
+  return worker;
+}
+
+module.exports = { startWorker, sweepStuck };

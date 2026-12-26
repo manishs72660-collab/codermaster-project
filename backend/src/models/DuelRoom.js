@@ -29,6 +29,7 @@ const duelRoomSchema = new Schema({
   player1: { type: playerSchema, required: true },
   player2: { type: playerSchema },
   winnerId: { type: Schema.Types.ObjectId, ref: 'User' },
+  ratingApplied: { type: Boolean, default: false },
   startedAt: { type: Date },
   finishedAt: { type: Date },
   rematchOf: { type: Schema.Types.ObjectId, ref: 'duelroom', default: null } // ✅ NEW: links a rematch room back to the original

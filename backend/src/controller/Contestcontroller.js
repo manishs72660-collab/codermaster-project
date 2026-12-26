@@ -4,8 +4,8 @@ const ContestSubmission = require('../models/ContestSubmission');
 const ContestRank = require('../models/Contestrank');
 const Problem = require('../models/problemschema');
 
-const { submitBatch, submitToken, getLanguageById, getVerdict } = require('../utils/probelmutlity');
-const { buildFullCode } = require('./userproblem');
+const { submissionQueue } = require('../queues/submissionQueue');
+const { computeLeaderboard } = require('../services/leaderboard');
 
 const generateJoinCode = () => {
     return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
@@ -419,8 +419,6 @@ const contestSubmit = async (req, res) => {
             return res.status(400).json({ message: `No driver code found for language: ${language}` });
         }
 
-        const fullCode = buildFullCode(code, driverEntry.code, language);
-
         const submission = await ContestSubmission.create({
             userId,
             contestId,
@@ -429,59 +427,21 @@ const contestSubmit = async (req, res) => {
             language,
             status: 'pending',
             testCasesTotal: problem.hiddenTestCases.length,
+            submittedAt: new Date(),
         });
 
-        const languageId = getLanguageById(language);
-        const submissions = problem.hiddenTestCases.map((tc) => ({
-            source_code: fullCode,
-            language_id: languageId,
-            stdin: tc.input,
-            expected_output: tc.output,
-        }));
-
-        const submitResult = await submitBatch(submissions);
-        const tokens = submitResult.map((v) => v.token);
-        const testResult = await submitToken(tokens);
-
-        let testCasesPassed = 0;
-        let runtime = 0;
-        let memory = 0;
-        const { status, errorMessage } = getVerdict(testResult);
-
-        for (const test of testResult) {
-            if (test.status_id === 3) {
-                testCasesPassed++;
-                runtime += parseFloat(test.time);
-                memory = Math.max(memory, test.memory);
-            }
+        try {
+            await submissionQueue.add(
+                'contest',
+                { submissionId: submission._id, contestId, problemId, userId, code, language },
+                { jobId: `contest-${submission._id}` }
+            );
+        } catch (err) {
+            await ContestSubmission.updateOne({ _id: submission._id }, { status: 'error' });
+            throw err;
         }
 
-        submission.status = status;
-        submission.testCasesPassed = testCasesPassed;
-        submission.errorMessage = errorMessage;
-        submission.runtime = runtime;
-        submission.memory = memory;
-        submission.submittedAt = new Date();
-        await submission.save();
-
-        if (status === 'accepted') {
-            await updateLeaderboard(contestId, userId, problemId, submission.submittedAt);
-
-            const io = req.app.get('io');
-            if (io) {
-                const leaderboard = await computeLeaderboard(contestId);
-                io.to(`contest-${contestId}`).emit('contest:leaderboard_update', leaderboard);
-            }
-        }
-
-        res.status(201).json({
-            accepted: status === 'accepted',
-            totalTestCases: submission.testCasesTotal,
-            passedTestCases: testCasesPassed,
-            runtime,
-            memory,
-            errorMessage,
-        });
+        res.status(202).json({ submissionId: submission._id, status: 'pending' });
 
     } catch (err) {
         res.status(500).json({ message: 'Internal Server Error', error: err.message });
@@ -495,66 +455,6 @@ const getLeaderboard = async (req, res) => {
     } catch (err) {
         res.status(500).json({ message: 'Internal Server Error', error: err.message });
     }
-};
-
-const computeLeaderboard = async (contestId) => {
-    const ranks = await ContestRank.find({ contestId })
-        .populate('userId', 'firstName lastName profileImage')
-        .lean();
-
-    ranks.sort((a, b) => {
-        if (!!a.disqualified !== !!b.disqualified) return a.disqualified ? 1 : -1;
-        if (b.totalSolved !== a.totalSolved) return b.totalSolved - a.totalSolved;
-        if (!a.lastSolvedAt) return 1;
-        if (!b.lastSolvedAt) return -1;
-        return new Date(a.lastSolvedAt) - new Date(b.lastSolvedAt);
-    });
-
-    let rank = 0;
-    return ranks.map((r) => {
-        if (!r.disqualified) rank += 1;
-        return {
-            rank: r.disqualified ? null : rank,
-            user: r.userId,
-            totalSolved: r.totalSolved,
-            lastSolvedAt: r.lastSolvedAt,
-            solvedProblems: r.solvedProblems,
-            disqualified: !!r.disqualified,
-        };
-    });
-};
-
-const updateLeaderboard = async (contestId, userId, problemId, solvedAt) => {
-    let rankEntry = await ContestRank.findOne({ contestId, userId });
-
-    if (!rankEntry) {
-        rankEntry = new ContestRank({ contestId, userId });
-    }
-
-    const alreadySolved = rankEntry.solvedProblems.some(
-        (sp) => sp.problemId.toString() === problemId.toString()
-    );
-
-    if (alreadySolved) return;
-
-    const wrongAttempts = await ContestSubmission.countDocuments({
-        contestId,
-        userId,
-        problemId,
-        status: { $in: ['wrong', 'error'] },
-        submittedAt: { $lt: solvedAt },
-    });
-
-    rankEntry.solvedProblems.push({
-        problemId,
-        solvedAt,
-        attempts: wrongAttempts,
-    });
-
-    rankEntry.totalSolved = rankEntry.solvedProblems.length;
-    rankEntry.lastSolvedAt = solvedAt;
-
-    await rankEntry.save();
 };
 
 const getMySubmissions = async (req, res) => {

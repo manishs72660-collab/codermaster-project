@@ -3,6 +3,7 @@ import { useParams, useNavigate, NavLink } from 'react-router';
 import { useSelector } from 'react-redux';
 import Editor from '@monaco-editor/react';
 import axiosClient from '../utils/axiosClient';
+import submitDuel from '../utils/submitDuel';
 import socket from '../utils/socket';
 import Backbutton from "../component/backbutton"
 import DuelChatPanel from "../component/Duelchatpanel"
@@ -368,11 +369,10 @@ const DuelPage = () => {
     if (!room || submitting) return;
     setSubmitting(true);
     try {
-      const res = await axiosClient.post(`/duel/submit/${room._id}`, {
+      const data = await submitDuel(room._id, {
         code,
         language: selectedLanguage
       });
-      const data = res.data;
       setMyProgress({ passed: data.testCasesPassed, total: data.totalTestCases });
       setSubmitResult(data);
 
