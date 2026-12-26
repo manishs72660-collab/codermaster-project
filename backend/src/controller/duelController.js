@@ -10,6 +10,12 @@ const generateRoomCode = () => {
   return Math.random().toString(36).substring(2, 8).toUpperCase();
 };
 
+// ─── Never send real hidden test cases to the client ─────────────────────────
+const hideTestCases = (problem) => ({
+  ...problem,
+  hiddenTestCases: (problem.hiddenTestCases || []).map(() => ({}))
+});
+
 // ─── GET or CREATE duel stats for a user ─────────────────────────────────────
 const getOrCreateStats = async (userId) => {
   let stats = await DuelStats.findOne({ userId });
@@ -71,12 +77,14 @@ const joinDuel = async (req, res) => {
     if (!duelRoom) return res.status(404).json({ message: "Room not found" });
     if (duelRoom.status === 'finished') return res.status(400).json({ message: "Duel already finished" });
 
+    const safeProblem = hideTestCases(duelRoom.problemId.toObject());
+
     const isPlayer1 = duelRoom.player1.userId.toString() === userId.toString();
     if (isPlayer1) {
       return res.status(200).json({
         roomId: duelRoom._id,
         roomCode: duelRoom.roomCode,
-        problem: duelRoom.problemId,
+        problem: safeProblem,
         timeLimit: duelRoom.timeLimit,
         role: 'player1',
         status: duelRoom.status
@@ -87,7 +95,7 @@ const joinDuel = async (req, res) => {
       return res.status(200).json({
         roomId: duelRoom._id,
         roomCode: duelRoom.roomCode,
-        problem: duelRoom.problemId,
+        problem: safeProblem,
         timeLimit: duelRoom.timeLimit,
         role: 'player2',
         status: duelRoom.status
@@ -117,7 +125,7 @@ const joinDuel = async (req, res) => {
     res.status(200).json({
       roomId: duelRoom._id,
       roomCode: duelRoom.roomCode,
-      problem: duelRoom.problemId,
+      problem: safeProblem,
       timeLimit: duelRoom.timeLimit,
       role: 'player2',
       status: duelRoom.status
@@ -140,6 +148,14 @@ const submitDuelCode = async (req, res) => {
     const duelRoom = await DuelRoom.findById(roomId).populate('problemId');
     if (!duelRoom) return res.status(404).json({ message: "Duel room not found" });
     if (duelRoom.status === 'finished') return res.status(400).json({ message: "Duel already finished" });
+
+    const me = userId.toString();
+    if (duelRoom.player1.userId.toString() !== me && duelRoom.player2?.userId?.toString() !== me) {
+      return res.status(403).json({ message: "You are not a player in this duel" });
+    }
+    if (duelRoom.status !== 'active') {
+      return res.status(400).json({ message: "Waiting for opponent to join" });
+    }
 
     const problem = duelRoom.problemId;
 
@@ -199,17 +215,26 @@ const submitDuelCode = async (req, res) => {
       allPassed
     });
 
-    if (allPassed && duelRoom.status !== 'finished') {
-      duelRoom.status = 'finished';
-      duelRoom.winnerId = userId;
-      duelRoom.finishedAt = new Date();
-      duelRoom[playerKey].status = 'won';
+    // Save this player's own fields first
+    await duelRoom.save();
 
-      const loserKey = isPlayer1 ? 'player2' : 'player1';
-      if (duelRoom[loserKey]) duelRoom[loserKey].status = 'lost';
+    // Atomic: only ONE request can move the room to 'finished'
+    const loserKey = isPlayer1 ? 'player2' : 'player1';
+    const claimed = allPassed && await DuelRoom.findOneAndUpdate(
+      { _id: duelRoom._id, status: 'active' },
+      {
+        $set: {
+          status: 'finished',
+          winnerId: userId,
+          finishedAt: new Date(),
+          [`${playerKey}.status`]: 'won',
+          [`${loserKey}.status`]: 'lost'
+        }
+      },
+      { new: true }
+    );
 
-      await duelRoom.save();
-
+    if (claimed) {
       const loserId = duelRoom[loserKey]?.userId;
       if (loserId) {
         const [winnerStats, loserStats] = await Promise.all([
@@ -258,8 +283,6 @@ const submitDuelCode = async (req, res) => {
         });
       }
     }
-
-    await duelRoom.save();
 
     res.status(200).json({
       accepted: allPassed,
@@ -404,7 +427,18 @@ const getDuelRoom = async (req, res) => {
 
     if (!duelRoom) return res.status(404).json({ message: "Room not found" });
 
-    res.status(200).json(duelRoom);
+    const room = duelRoom.toObject();
+    room.problemId = hideTestCases(room.problemId);
+
+    // Nobody may read another player's code while the duel is running
+    if (room.status !== 'finished') {
+      const me = req.result._id.toString();
+      for (const player of [room.player1, room.player2]) {
+        if (player && player.userId?._id?.toString() !== me) delete player.code;
+      }
+    }
+
+    res.status(200).json(room);
   } catch (err) {
     res.status(500).json({ message: "Internal Server Error", error: err.message });
   }

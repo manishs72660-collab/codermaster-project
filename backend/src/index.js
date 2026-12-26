@@ -41,6 +41,8 @@ const compilerRouter = require("./routes/Compilerroutes");
 const cors = require("cors");
 
 const app = express();
+// Behind Render's proxy: use the real client IP for rate limiting
+app.set("trust proxy", 1);
 const httpServer = createServer(app);
 
 // =========================================================
@@ -121,11 +123,9 @@ io.on("connection", (socket) => {
   // 🔥 Frontend jab connect hoga, tab apna userId bhejega.
   // Hum usko uske userId wale room me daal denge. 
   // Agar user multiple tabs kholta hai, toh sab isi room me honge.
-  socket.on("join_user_room", ({ userId }) => {
-    if (userId) {
-      socket.join(`user-${userId}`);
-      console.log(`User ${userId} joined room: user-${userId}`);
-    }
+  socket.on("join_user_room", () => {
+    // userId is set by the auth middleware in socket/index.js
+    socket.join(`user-${socket.userId}`);
   });
 
   socket.on("disconnect", (reason) => {

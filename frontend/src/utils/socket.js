@@ -1,5 +1,6 @@
 import { io } from "socket.io-client";
 import { store } from "../store/store"; // <-- adjust to wherever configureStore() lives
+import axiosClient from "./axiosClient";
 
 const socketUrl = import.meta.env.VITE_SOCKET_URL
   || import.meta.env.VITE_API_URL
@@ -8,7 +9,7 @@ export const socketConfigured = Boolean(socketUrl);
 
 const socket = io(socketUrl, {
   withCredentials: true,
-  autoConnect: socketConfigured,
+  autoConnect: false, // server requires login, so connect only after auth
   transports: ["websocket", "polling"],
 });
 
@@ -33,13 +34,22 @@ function emitOffline(userId) {
   }
 }
 
+let triedRefresh = false;
+
 socket.on("connect", () => {
+  triedRefresh = false;
   console.log("✅ Socket connected:", socket.id);
   emitOnline(); // handles first connect AND reconnects after drops
 });
 
 socket.on("connect_error", (error) => {
   console.error("❌ Socket connection error:", error.message);
+
+  // Refresh through the axios interceptor (avoids two parallel refresh calls)
+  if (error.message === "TOKEN_EXPIRED" && !triedRefresh) {
+    triedRefresh = true;
+    axiosClient.get("/auth/check").then(() => socket.connect()).catch(() => {});
+  }
 });
 
 socket.on("disconnect", (reason) => {
@@ -52,15 +62,24 @@ socket.on("disconnect", (reason) => {
 //   the socket connected) => emit user:online
 // - user -> null  => user just logged out while the socket is still open
 //   (tab stayed open) => emit user:offline BEFORE we lose the id
-store.subscribe(() => {
-  const { user } = store.getState().auth;
+let currentUserId = null;
 
-  if (user?._id && user._id !== lastEmittedUserId) {
-    emitOnline();
-  } else if (!user && lastEmittedUserId) {
-    emitOffline(lastEmittedUserId);
+function syncWithAuth() {
+  const userId = store.getState().auth.user?._id || null;
+  if (userId === currentUserId) return;
+
+  // logout or account switch: drop the old authenticated connection
+  if (currentUserId) {
+    emitOffline(currentUserId);
+    socket.disconnect();
     lastEmittedUserId = null;
   }
-});
+
+  currentUserId = userId;
+  if (userId && socketConfigured) socket.connect();
+}
+
+store.subscribe(syncWithAuth);
+syncWithAuth();
 
 export default socket;

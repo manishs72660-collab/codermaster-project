@@ -48,4 +48,17 @@ const submitToken = async (resultToken) => {
   }
 };
 
-module.exports = { getLanguageById, submitBatch, submitToken };
+// Judge0 status ids: 3 = Accepted, 4 = Wrong Answer, 5 = TLE,
+// 6 = Compilation Error, 7+ = runtime/internal errors.
+// The first failing test case decides the verdict.
+const getVerdict = (testResult) => {
+  const failed = testResult.find((t) => t.status_id !== 3);
+  if (!failed) return { status: "accepted", errorMessage: null };
+  return {
+    status: failed.status_id === 4 ? "wrong" : "error",
+    errorMessage:
+      failed.stderr || failed.compile_output || failed.status?.description || null,
+  };
+};
+
+module.exports = { getLanguageById, submitBatch, submitToken, getVerdict };

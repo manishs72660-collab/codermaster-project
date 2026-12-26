@@ -4,7 +4,7 @@ const ContestSubmission = require('../models/ContestSubmission');
 const ContestRank = require('../models/Contestrank');
 const Problem = require('../models/problemschema');
 
-const { submitBatch, submitToken, getLanguageById } = require('../utils/probelmutlity');
+const { submitBatch, submitToken, getLanguageById, getVerdict } = require('../utils/probelmutlity');
 const { buildFullCode } = require('./userproblem');
 
 const generateJoinCode = () => {
@@ -446,17 +446,13 @@ const contestSubmit = async (req, res) => {
         let testCasesPassed = 0;
         let runtime = 0;
         let memory = 0;
-        let status = 'accepted';
-        let errorMessage = null;
+        const { status, errorMessage } = getVerdict(testResult);
 
         for (const test of testResult) {
             if (test.status_id === 3) {
                 testCasesPassed++;
                 runtime += parseFloat(test.time);
                 memory = Math.max(memory, test.memory);
-            } else {
-                status = test.status_id === 4 ? 'error' : 'wrong';
-                errorMessage = test.stderr || test.compile_output || null;
             }
         }
 

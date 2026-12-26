@@ -60,13 +60,9 @@ export const googleSignIn = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
+      const idToken = await result.user.getIdToken();
 
-      const response = await axiosClient.post('/auth/google', {
-        emailId: user.email,
-        firstName: user.displayName,
-        photoURL: user.photoURL,
-      });
+      const response = await axiosClient.post('/auth/google', { idToken });
 
       return response.data.user;
     } catch (error) {

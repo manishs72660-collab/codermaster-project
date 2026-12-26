@@ -5,6 +5,7 @@ const User = require("../models/Userschema");
 const College = require("../models/collagescheam");
 const jwt = require("jsonwebtoken");
 const client = require("../config/redis");
+const firebaseAuth = require("../config/firebaseAdmin");
 const Submission = require("../models/Submission");
 
 const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
@@ -259,14 +260,35 @@ const login = async (req, res) => {
 
 const googleAuth = async (req, res) => {
   try {
-    const emailId = normalizeEmail(req.body.emailId);
-    const { firstName, photoURL, collegeId } = req.body;
+    // Never trust an email sent by the client: verify the Firebase ID token
+    const { idToken } = req.body;
 
-    if (!emailId) {
+    if (!idToken) {
       return res.status(400).json({
-        message: "Email is required",
+        message: "Google ID token is required",
       });
     }
+
+    let decoded;
+    try {
+      decoded = await firebaseAuth.verifyIdToken(idToken);
+    } catch (err) {
+      return res.status(401).json({
+        message: "Invalid Google token",
+      });
+    }
+
+    if (
+      !decoded.email_verified ||
+      decoded.firebase?.sign_in_provider !== "google.com"
+    ) {
+      return res.status(401).json({
+        message: "A verified Google account is required",
+      });
+    }
+
+    const emailId = normalizeEmail(decoded.email);
+    const firstName = decoded.name?.trim().slice(0, 20);
 
     let user = await User.findOne({ emailId });
 
@@ -277,15 +299,11 @@ const googleAuth = async (req, res) => {
       );
 
       const userData = {
-        firstName: firstName || "User",
+        firstName: firstName?.length >= 3 ? firstName : "User",
         emailId,
         password: randomPassword,
         role: "User",
       };
-
-      if (collegeId) {
-        userData.collegeId = collegeId;
-      }
 
       user = await User.create(userData);
     }

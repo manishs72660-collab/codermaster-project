@@ -1,6 +1,8 @@
 const { getLanguageById, submitBatch, submitToken } = require("../utils/probelmutlity");
 const Problem = require("../models/problemschema");
 const SolutionVideo = require("../models/solutionvideo");
+const Contest = require("../models/Contest");
+const DuelRoom = require("../models/DuelRoom");
 const { buildFullCode } = require("./userproblem"); // adjust path/filename to match your actual file
 
 const updateproblem = async (req, res) => {
@@ -121,6 +123,21 @@ const getProblemById = async (req, res) => {
 
     if (!getProblem)
       return res.status(404).send("Problem is Missing");
+
+    // Hide solutions while the problem is in a contest or in my live duel
+    if (!["Admin", "CollageAdmin"].includes(req.result.role)) {
+      const userId = req.result._id;
+      const [inContest, inDuel] = await Promise.all([
+        Contest.exists({ problems: id, endTime: { $gte: new Date() } }),
+        DuelRoom.exists({
+          problemId: id,
+          status: "active",
+          startedAt: { $gte: new Date(Date.now() - 3 * 60 * 60 * 1000) },
+          $or: [{ "player1.userId": userId }, { "player2.userId": userId }],
+        }),
+      ]);
+      if (inContest || inDuel) getProblem.referenceSolution = [];
+    }
 
     const videos = await SolutionVideo.findOne({ problemId: id });
 

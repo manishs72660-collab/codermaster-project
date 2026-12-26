@@ -2,7 +2,7 @@ const { Worker } = require('bullmq');
 const Problem = require('../models/problemschema');
 const Submission = require('../models/Submission');
 const userProblem = require('../models/Userdetail');
-const { getLanguageById, submitBatch, submitToken } = require('../utils/probelmutlity');
+const { getLanguageById, submitBatch, submitToken, getVerdict } = require('../utils/probelmutlity');
 const { buildFullCode } = require('../controller/userproblem');
 
 const connection = {
@@ -42,8 +42,7 @@ const submissionWorker = new Worker('code-submission', async (job) => {
         let testCasesPassed = 0;
         let runtime = 0;
         let memory = 0;
-        let status = "accepted";
-        let errorMessage = null;
+        const { status, errorMessage } = getVerdict(testResult);
 
         for (const test of testResult) {
             // Judge0 status 3 = Accepted
@@ -51,9 +50,6 @@ const submissionWorker = new Worker('code-submission', async (job) => {
                 testCasesPassed++;
                 runtime += parseFloat(test.time || 0);
                 memory = Math.max(memory, test.memory || 0);
-            } else {
-                status = test.status_id === 4 ? "error" : "wrong";
-                errorMessage = test.stderr || test.compile_output || null;
             }
         }
 

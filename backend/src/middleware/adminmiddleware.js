@@ -6,6 +6,13 @@ const adminMiddleware = async (req, res, next) => {
   try {
     const { accessToken } = req.cookies;
     if (!accessToken) {
+      // The browser drops the access cookie when it expires. If a refresh
+      // cookie is still there, tell the frontend to refresh.
+      if (req.cookies.refreshToken) {
+        return res
+          .status(401)
+          .json({ message: "Token expired", code: "TOKEN_EXPIRED" });
+      }
       return res.status(401).json({ message: "Token doesn't exist" });
     }
 
@@ -36,7 +43,7 @@ const adminMiddleware = async (req, res, next) => {
       return res.status(403).json({ message: "Invalid Admin" });
     }
 
-    const result = await User.findById(_id);
+    const result = await User.findById(_id).select("-password");
     if (!result) {
       return res.status(401).json({ message: "User doesn't exist" });
     }
