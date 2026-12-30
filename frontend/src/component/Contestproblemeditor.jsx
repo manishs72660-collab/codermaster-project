@@ -267,8 +267,11 @@ const ContestProblemEditor = () => {
       const { data } = await axiosClient.post(`/code/runcode/${problemId}`, { code, language: selectedLanguage });
       setRunResult(data);
       setActiveRightTab('testcase');
-    } catch {
-      setRunResult({ success: false, error: 'Internal server error' });
+    } catch (error) {
+      setRunResult({
+        success: false,
+        error: error?.response?.data?.message || error?.message || 'Code execution failed.',
+      });
       setActiveRightTab('testcase');
     } finally {
       setLoading(false);
@@ -765,7 +768,7 @@ const ContestProblemEditor = () => {
                     </div>
                     <div className="cm-tc-list">
                       {runResult.testCases?.map((tc, i) => {
-                        const passed = tc.status_id === 3;
+                        const passed = tc.passed;
                         return (
                           <div key={i} className={`cm-tc-card ${passed ? 'pass' : 'fail'}`}>
                             <div className="cm-tc-head">

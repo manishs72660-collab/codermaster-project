@@ -9,7 +9,7 @@ const { startWorker } = require("./workers/submissionWorker");
 (async () => {
   await Promise.all([client.connect(), main()]);
   const worker = startWorker();
-  console.log("✅ Submission worker running");
+  await worker.waitUntilReady();
 
   const stop = async () => {
     await worker.shutdown();

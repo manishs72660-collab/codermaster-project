@@ -6,6 +6,7 @@ const Problem = require('../models/problemschema');
 
 const { submissionQueue } = require('../queues/submissionQueue');
 const { computeLeaderboard } = require('../services/leaderboard');
+const { getCompilerId, normalizeLanguage } = require('../services/onlineCompiler');
 
 const generateJoinCode = () => {
     return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
@@ -402,7 +403,12 @@ const contestSubmit = async (req, res) => {
             });
         }
 
-        const language = rawLanguage === 'cpp' ? 'c++' : rawLanguage;
+        const language = normalizeLanguage(rawLanguage);
+        try {
+            getCompilerId(language);
+        } catch {
+            return res.status(400).json({ message: `Unsupported language: ${rawLanguage}` });
+        }
         const contest = req.contest;
         const isInContest = contest.problems.some((p) => p.toString() === problemId);
         if (!isInContest) {

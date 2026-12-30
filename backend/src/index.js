@@ -24,8 +24,8 @@ const contestRouter = require("./routes/Contestroute");
 
 const initializeSocket = require("./socket/index");
 
-// STEP 3: Background Worker import (Taaki queue process ho sake)
-require("./workers/submissionWorker");
+const { startWorker } = require("./workers/submissionWorker");
+const { QUEUE_NAME, submissionQueue } = require("./queues/submissionQueue");
 
 const adminListRouter = require("./routes/onlineadmin");
 const chatrouter = require("./routes/chatroute");
@@ -93,12 +93,14 @@ const subClient = client.duplicate();
 pubClient.on("error", (err) => console.error("Redis PubClient Error:", err));
 subClient.on("error", (err) => console.error("Redis SubClient Error:", err));
 
-// Dono clients ko connect karo, phir Socket.io me Adapter lagao
-Promise.all([pubClient.connect(), subClient.connect()]).then(() => {
+// Connect both adapter clients before the API starts accepting submissions.
+const socketAdapterReady = Promise.all([pubClient.connect(), subClient.connect()]).then(() => {
   io.adapter(createAdapter(pubClient, subClient));
-  console.log("✅ Socket.io Redis Adapter Connected & Ready");
+  console.info("[socket] Redis adapter ready");
+  return true;
 }).catch((err) => {
-  console.error("❌ Failed to connect Redis Adapter:", err);
+  console.error("[socket] Redis adapter failed to connect:", err.message);
+  return false;
 });
 
 // Worker ko globally io instance chahiye result emit karne ke liye
@@ -125,7 +127,9 @@ io.on("connection", (socket) => {
   // Agar user multiple tabs kholta hai, toh sab isi room me honge.
   socket.on("join_user_room", () => {
     // userId is set by the auth middleware in socket/index.js
-    socket.join(`user-${socket.userId}`);
+    const room = `user-${socket.userId}`;
+    socket.join(room);
+    console.info("[socket] user room joined", { userId: socket.userId, room });
   });
 
   socket.on("disconnect", (reason) => {
@@ -165,23 +169,39 @@ initializeSocket(io);
 // =========================================================
 const InitlizeConnection = async () => {
   try {
-    await Promise.all([
+    const [, , adapterReady] = await Promise.all([
       client.connect(),
       main(),
+      socketAdapterReady,
     ]);
 
-    console.log("✅ DB connected");
-    console.log("✅ Main Redis connected");
-    console.log("✅ BullMQ Worker Started & Listening");
+    await submissionQueue.waitUntilReady();
+    console.info("[startup] database, Redis, and submission queue ready", {
+      queue: QUEUE_NAME,
+    });
+    if (!adapterReady) {
+      console.error("[startup] Socket.IO Redis adapter unavailable; submission status polling remains available");
+    }
+
+    let worker = null;
+    if (String(process.env.RUN_WORKER).toLowerCase() !== "false") {
+      worker = startWorker();
+      await worker.waitUntilReady();
+    } else {
+      console.info("[worker] disabled in API process; expecting a separate worker", {
+        queue: QUEUE_NAME,
+      });
+    }
 
     const PORT = process.env.PORT || 3000;
 
     httpServer.listen(PORT, () => {
-      console.log(`🚀 Server listening on port ${PORT}`);
+      console.info("[startup] API listening", { port: PORT });
     });
 
   } catch (err) {
-    console.error("❌ Server initialization error:", err);
+    console.error("[startup] server initialization failed:", err);
+    process.exit(1);
   }
 };
 

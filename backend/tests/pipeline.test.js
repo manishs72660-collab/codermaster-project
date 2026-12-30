@@ -1,11 +1,12 @@
 const path=require('path'),http=require('http'),assert=require('assert');
-// Run: npm run test:pipeline  (needs a LOCAL Redis; database and Judge0 are faked)
+// Run: npm run test:pipeline  (needs a LOCAL Redis; database and OnlineCompiler are faked)
 const root=path.join(__dirname,'..');
-Object.assign(process.env,{REDISH_HOST:'127.0.0.1',REDIS_PORT:process.env.TEST_REDIS_PORT||'6379',JUDGE0_URL:'http://127.0.0.1:4555'});
+Object.assign(process.env,{REDISH_HOST:'127.0.0.1',REDIS_PORT:process.env.TEST_REDIS_PORT||'6379',ONLINECOMPILER_API_KEY:'pipeline-test-key'});
 delete process.env.REDISH_KEY;
 const req=require('module').createRequire(path.join(root,'package.json'));
 const r=p=>require.resolve(path.join(root,'src',p));
 const mock=(p,v)=>require.cache[r(p)]={id:r(p),filename:r(p),loaded:true,exports:v};
+const axios=req('axios');
 
 // ---- tiny in-memory models ----
 const get=(o,k)=>k.split('.').reduce((v,x)=>Array.isArray(v)?v.map(e=>e?.[x]):v?.[x],o);
@@ -34,14 +35,26 @@ mock('models/problemschema',{findById:async()=>({difficulty:'easy',hiddenTestCas
 mock('models/Submission',Sub);mock('models/ContestSubmission',CSub);mock('models/Userdetail',UP);
 mock('models/DuelRoom',Room);mock('models/DuelStats',Stats);mock('models/Contestrank',Rank);mock('models/Userschema',{});
 
-// ---- fake Judge0: rejects batches > 20 like the real one ----
-const tokens={};let maxBatch=0,t=0;
-http.createServer((q,res)=>{let b='';q.on('data',c=>b+=c);q.on('end',()=>{const send=(c,o)=>{res.writeHead(c,{'content-type':'application/json'});res.end(JSON.stringify(o));};
-  if(q.method==='POST'){const s=JSON.parse(b).submissions;maxBatch=Math.max(maxBatch,s.length);if(s.length>20)return send(400,{});
-    if(s[0].source_code.includes('OUTAGE'))return send(503,{});
-    return send(201,s.map(x=>{const k='t'+(++t);tokens[k]=x.source_code.includes('WRONG')?4:3;return{token:k};}));}
-  const ids=new URL(q.url,'http://x').searchParams.get('tokens').split(',');
-  send(200,{submissions:ids.map(k=>({status_id:tokens[k],time:'0.01',memory:100}))});});}).listen(4555);
+// ---- fake OnlineCompiler synchronous API ----
+let executions=0,activeExecutions=0,maxConcurrentExecutions=0;
+axios.request=async(request)=>{
+  assert.equal(request.url,'https://api.onlinecompiler.io/api/run-code-sync/');
+  assert.equal(request.headers.Authorization,process.env.ONLINECOMPILER_API_KEY);
+  executions++;
+  activeExecutions++;
+  maxConcurrentExecutions=Math.max(maxConcurrentExecutions,activeExecutions);
+  await new Promise(resolve=>setTimeout(resolve,5));
+  activeExecutions--;
+  const {code,input}=request.data;
+  if(code.includes('OUTAGE'))return{status:503,data:'{"error":"temporarily unavailable"}'};
+  if(code.includes('INVALID_KEY'))return{status:404,data:'{"error":"Invalid or inactive API key"}'};
+  const output=code.includes('WRONG')?'not the expected answer':input;
+  return{status:200,data:JSON.stringify({
+    output,error:'',status:'success',exit_code:0,signal:null,truncated:false,
+    time:'0.01',total:'0.02',memory:'100',files:[],files_truncated:false,
+    time_limit:30,memory_limit:512
+  })};
+};
 
 (async()=>{
   const redis=require(r('config/redis'));await redis.connect();
@@ -62,9 +75,9 @@ http.createServer((q,res)=>{let b='';q.on('data',c=>b+=c);q.on('end',()=>{const 
 
   // practice
   const s1=await mk(Sub,'ok');await Q.add('practice',data(s1),{jobId:'practice-'+s1._id});await done('practice-'+s1._id);await sleep(200);
-  assert.equal(s1.status,'accepted');assert.equal(s1.testCasesPassed,25);assert(maxBatch<=20);
+  assert.equal(s1.status,'accepted');assert.equal(s1.testCasesPassed,25);assert.equal(executions,25);
   assert(events.some(([e,p])=>e==='submission_result'&&p.submissionId===s1._id&&p.accepted));
-  console.log('PASS practice: 25 tests in batches, verdict reached socket via Redis');
+  console.log('PASS practice: 25 synchronous runs, verdict reached socket via Redis');
   const s2=await mk(Sub,'WRONG');await Q.add('practice',data(s2),{jobId:'practice-'+s2._id});await done('practice-'+s2._id);
   assert.equal(s2.status,'wrong');console.log('PASS wrong answer verdict');
 
@@ -84,6 +97,7 @@ http.createServer((q,res)=>{let b='';q.on('data',c=>b+=c);q.on('end',()=>{const 
   assert.equal([ja,jb].filter(j=>j.returnvalue.won).length,1);
   assert.equal(Stats.rows.reduce((s,x)=>s+x.totalDuels,0),2);
   assert.equal(events.filter(([e])=>e==='duel:finished').length,1);console.log('PASS duel: one winner, ELO applied once');
+  assert(maxConcurrentExecutions>1);console.log('PASS concurrent submissions: provider executions overlap');
   const own=await call(ctl.getDuelJob,{result:{_id:'u1'},params:{jobId:a[1].jobId}}),other=await call(ctl.getDuelJob,{result:{_id:'zz'},params:{jobId:a[1].jobId}});
   assert.equal(own[0],200);assert.equal(other[0],404);console.log('PASS duel polling: owner only');
 
@@ -91,5 +105,11 @@ http.createServer((q,res)=>{let b='';q.on('data',c=>b+=c);q.on('end',()=>{const 
   const s3=await mk(Sub,'OUTAGE');await Q.add('practice',data(s3),{jobId:'practice-'+s3._id});await done('practice-'+s3._id);await sleep(500);
   const j=await Q.getJob('practice-'+s3._id);assert.equal(j.attemptsMade,3);assert.equal(s3.status,'error');
   assert.equal((await D.getJobCounts('waiting')).waiting,1);console.log('PASS outage: 3 retries, dead-letter queue, status error');
+
+  // invalid credentials are permanent and should not consume retry attempts
+  const s4=await mk(Sub,'INVALID_KEY');await Q.add('practice',data(s4),{jobId:'practice-'+s4._id});await done('practice-'+s4._id);await sleep(500);
+  const authJob=await Q.getJob('practice-'+s4._id);assert.equal(authJob.attemptsMade,1);assert.equal(s4.status,'error');
+  assert.match(s4.errorMessage,/authentication failed/i);
+  assert.equal((await D.getJobCounts('waiting')).waiting,2);console.log('PASS invalid API key: failed once, dead-lettered, status error');
   await worker.shutdown();process.exit(0);
 })().catch(e=>{console.error('FAIL',e);process.exit(1)});

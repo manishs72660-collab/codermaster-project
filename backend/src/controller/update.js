@@ -1,4 +1,4 @@
-const { getLanguageById, submitBatch, submitToken } = require("../utils/probelmutlity");
+const { getCompilerId, normalizeLanguage, runTestCases } = require("../services/onlineCompiler");
 const Problem = require("../models/problemschema");
 const SolutionVideo = require("../models/solutionvideo");
 const Contest = require("../models/Contest");
@@ -24,42 +24,43 @@ const updateproblem = async (req, res) => {
 
     for (const { language, completeCode, solutionCode } of referenceSolution) {
 
-      const languageId = getLanguageById(language);
+      const normalizedLanguage = normalizeLanguage(language);
+      getCompilerId(normalizedLanguage);
 
       let finalCode;
 
       if (solutionCode) {
         // New style: wrap function + driver, same as createProblem
         const driver = driverCode?.find(
-          (d) => d.language.toLowerCase() === language.toLowerCase()
+          (d) => normalizeLanguage(d.language) === normalizedLanguage
         );
         if (!driver) {
           return res.status(400).json({
             message: `No driverCode found for language: ${language}`
           });
         }
-        finalCode = buildFullCode(solutionCode, driver.code, language);
+        finalCode = buildFullCode(solutionCode, driver.code, normalizedLanguage);
       } else {
         // Backward compatible: completeCode is already the full code
         finalCode = completeCode;
       }
 
-      const submissions = visibleTestCases.map((testcase) => ({
-        source_code: finalCode,
-        language_id: languageId,
-        stdin: testcase.input,
-        expected_output: testcase.output
-      }));
+      const testResult = await runTestCases({
+        code: finalCode,
+        language: normalizedLanguage,
+        testCases: visibleTestCases,
+      });
 
-      const submitResult = await submitBatch(submissions);
-      const resultToken = submitResult.map((value) => value.token);
-      const testResult = await submitToken(resultToken);
-
-      for (const test of testResult) {
-        if (test.status_id != 3) {
+      for (const [index, test] of testResult.entries()) {
+        if (!test.passed) {
           return res.status(400).json({
             message: `Reference solution failed for language: ${language}`,
-            details: test
+            details: {
+              testCase: index + 1,
+              status: test.status,
+              errorMessage: test.errorMessage,
+              output: test.output,
+            }
           });
         }
       }

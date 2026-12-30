@@ -52,7 +52,7 @@ What makes it different from a typical CRUD project: practice, contest and duel 
 | | Feature | Details |
 | :-: | :-- | :-- |
 | 🧩 | **Practice Arena** | DSA problems with search, difficulty/tag filters, infinite scroll |
-| ⚡ | **Async Judging** | Sandboxed Judge0 CE (C++, Java, Python, JS); submissions are judged by a BullMQ worker |
+| ⚡ | **Async Judging** | Sandboxed OnlineCompiler execution (C++, Java, Python, JS); submissions are judged by a BullMQ worker |
 | 🏆 | **Coding Contests** | Timed, public/private, live leaderboard, 3-strike tab-switch violation tracking |
 | 📝 | **MCQ Contests** | Timed quizzes, server-side grading, detailed result breakdown |
 | ⚔️ | **Real-time Duels** | 1v1 battles with ELO rating, live opponent progress, spectator mode |
@@ -69,11 +69,10 @@ What makes it different from a typical CRUD project: practice, contest and duel 
 
 | Challenge | Root Cause | Solution |
 | :-- | :-- | :-- |
-| **Requests blocked while judging** | Judge0 was polled inside the HTTP request | Submissions are queued in **BullMQ**; the API returns `202 Accepted` |
+| **Requests blocked while judging** | Synchronous execution can take several seconds | Submissions are queued in **BullMQ**; the API returns `202 Accepted` |
 | **Judge failures left submissions stuck** | No timeout or failure handling | Timeouts, **3 retries with exponential backoff**, dead-letter queue and a sweeper for stale `pending` rows |
 | **Retries could double-count results** | Jobs can run more than once | **Idempotent** processors using conditional updates |
 | **Two duel winners / ELO applied twice** | Read-modify-write race | **Atomic** state transition and a one-time rating flag |
-| **Large test suites rejected by Judge0** | Batch size limit | Submissions split into batches of 20 |
 | **Account takeover via Google login** | Server trusted the email sent by the client | Server-side **Firebase ID token verification** |
 | **Sockets trusted client-sent user IDs** | No handshake authentication | **JWT-authenticated** Socket.io with per-event permission checks |
 | **Duplicate contest participants** | Concurrent joins | MongoDB `$addToSet` |
@@ -91,7 +90,7 @@ What makes it different from a typical CRUD project: practice, contest and duel 
 | **Cache & Queue** | Redis | Token blacklist, refresh rotation, online presence, BullMQ |
 | **Async Processing** | BullMQ | Judging worker, exponential backoff retries, dead-letter queue |
 | **Real-time** | Socket.io | Duels, live leaderboards, chat, Redis Adapter |
-| **Code Execution** | Judge0 CE | Sandboxed multi-language execution |
+| **Code Execution** | OnlineCompiler API | Sandboxed synchronous multi-language execution |
 | **Testing** | Node.js script, k6 | Pipeline test with real Redis; submit-endpoint load test |
 | **DevOps** | Docker | Multi-stage frontend/backend builds |
 
@@ -105,7 +104,7 @@ graph LR
     API --> MongoDB[(MongoDB)]
     API --> Queue[BullMQ on Redis]
     Queue --> Worker[Judging Worker]
-    Worker --> Judge0[Judge0 CE]
+    Worker --> OnlineCompiler[OnlineCompiler API]
     Worker --> MongoDB
     Worker -- Redis Emitter --> Adapter[Socket.io Redis Adapter]
     Adapter --> API
@@ -114,15 +113,19 @@ graph LR
 ### Judging pipeline
 
 1. The API validates the request, queues a job and returns `202 Accepted`.
-2. The worker runs every hidden test case on Judge0 and stores the verdict.
-3. Practice results and contest leaderboards are pushed over Socket.io. Duel clients poll for their own job result and receive live duel events over Socket.io.
-4. A job that fails 3 times goes to a dead-letter queue, and its submission is marked `error`.
+2. The worker runs every hidden test case through OnlineCompiler and compares normalized output server-side.
+3. Practice results and contest leaderboards are pushed over Socket.io. Practice clients also poll the authenticated `GET /code/submission/:submissionId/status` endpoint while a result is pending, so a missed Socket.io event does not leave the UI stuck. Duel clients poll for their own job result and receive live duel events over Socket.io.
+4. A retryable job that fails all 3 attempts (or a permanent provider/configuration failure) goes to a dead-letter queue, and its submission is marked `error`.
 
-The worker runs inside the API process by default. Set `RUN_WORKER=false` and run `npm run worker` to deploy it separately.
+The worker runs inside the API process by default. Set `RUN_WORKER=false` on the API service and run `npm run worker` in exactly one separate worker service if deploying separately; do not run both modes for the same deployment.
 
 ### Known limitations
 
-- "Run code" and the playground compiler are still synchronous.
+- "Run code" and the playground compiler wait for the synchronous OnlineCompiler API.
+- Compiler IDs are centralized as `g++-15`, `openjdk-25`, `python-3.14`, and `nodejs-24` from OnlineCompiler's public compiler list. Each test case is a separate provider run and counts against the account's usage limits.
+- API reference: [OpenAPI schema](https://api.onlinecompiler.io/openapi.json), [compiler list](https://api.onlinecompiler.io/api/compilers/).
+- OnlineCompiler's sync response does not distinguish compilation errors from other non-zero exits; the error output is preserved, while timeout and memory-limit exits are identified from documented exit codes.
+- Provider time and memory values are informational and use the provider's current default limits; CodeMaster does not configure per-problem execution limits.
 - A duel is won by the first correct solution to be **judged**, which may differ from submission order.
 - ELO updates are not wrapped in a database transaction.
 - Spectator counts and chat-request timeouts are held in memory, so they assume a single API instance.
@@ -144,7 +147,7 @@ The worker runs inside the API process by default. Set `RUN_WORKER=false` and ru
 
 📄 Details: [BENCHMARK.md](backend/tests/BENCHMARK.md)
 
-**Pipeline test** (needs a local Redis on port 6379; database and Judge0 are faked):
+**Pipeline test** (needs a local Redis on port 6379; database and OnlineCompiler are faked):
 
 ```bash
 docker run -d -p 6379:6379 redis:7-alpine
@@ -161,7 +164,7 @@ npm run test:pipeline
 - Node.js **v20+**
 - MongoDB (local or Atlas)
 - Redis (local Docker or managed), eviction policy `noeviction`
-- A Judge0 CE instance
+- An OnlineCompiler API key
 
 ### 1. Clone
 
@@ -200,12 +203,20 @@ CLOUDINARY_API_SECRET=your_api_secret
 MAIL_USER=your_gmail_address
 MAIL_APP_PASSWORD=your_gmail_app_password
 
+ONLINECOMPILER_API_KEY=your_onlinecompiler_api_key
+
 # Optional
 FIREBASE_PROJECT_ID=your_firebase_project_id
-JUDGE0_URL=https://ce.judge0.com
 RUN_WORKER=true
 WORKER_CONCURRENCY=5
 ```
+
+Set `ONLINECOMPILER_API_KEY` only in the backend environment. The backend sends
+the bare key in the `Authorization` header; never add it to a `VITE_*` variable.
+For Render, add the key under the backend service's **Environment** settings. If
+the worker is deployed as a separate Render service, add the same key there and
+start it with `npm run worker`; otherwise keep `RUN_WORKER=true` on the API
+service.
 
 ```bash
 npm run dev   # http://localhost:3000
@@ -251,7 +262,7 @@ codermaster-project/
 │   │   ├── workers/       # BullMQ worker
 │   │   ├── routes/        # Express routes
 │   │   ├── socket/        # Authenticated Socket.io handlers
-│   │   ├── utils/         # Judge0, ELO, email
+│   │   ├── utils/         # ELO, email, shared helpers
 │   │   ├── index.js       # API entry point
 │   │   └── worker.js      # Standalone worker entry point
 │   └── tests/             # Pipeline test, k6 load test, benchmark
@@ -269,6 +280,7 @@ codermaster-project/
 | `FRONTEND_URL` | Backend | Production frontend URL (CORS allowlist; `https://codermaster-project.vercel.app`) |
 | `CONNECT_STRING` | Backend | MongoDB Atlas URI |
 | `RUN_WORKER` | Backend | `false` stops the API from starting the worker |
+| `ONLINECOMPILER_API_KEY` | Backend + separate worker | OnlineCompiler execution API key; never expose to the frontend |
 | `SKIP_RATE_LIMIT` | Backend | Set `true` **only** for local load testing |
 | `VITE_API_URL` | Frontend | Production backend API URL (defaults to `https://codermaster-project.onrender.com`) |
 | `VITE_SOCKET_URL` | Frontend | Socket.io URL (defaults to `VITE_API_URL`; otherwise uses the production API URL or local `http://localhost:3000`) |
@@ -312,7 +324,7 @@ Distributed under the MIT License — see [LICENSE](LICENSE).
 
 ## 🙏 Acknowledgements
 
-[Judge0](https://judge0.com/) · [BullMQ](https://bullmq.io/) · [Cloudinary](https://cloudinary.com/) · [Google Gemini](https://ai.google.dev/) · [MongoDB Atlas](https://www.mongodb.com/atlas)
+[OnlineCompiler](https://onlinecompiler.io/) · [BullMQ](https://bullmq.io/) · [Cloudinary](https://cloudinary.com/) · [Google Gemini](https://ai.google.dev/) · [MongoDB Atlas](https://www.mongodb.com/atlas)
 
 ---
 

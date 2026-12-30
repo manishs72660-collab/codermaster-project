@@ -9,18 +9,49 @@ const { judge } = require("./judgeService");
 const { computeLeaderboard, recordSolve } = require("./leaderboard");
 const { emit } = require("./realtime");
 
-// Judge once and store the verdict; a retry reuses the stored verdict
-async function judgeAndStore(Model, id, data) {
-  let doc = await Model.findById(id);
-  if (!doc) return null;
-  if (doc.status !== "pending") return doc;
+function emitSafely(room, event, payload, trace) {
+  try {
+    emit(room, event, payload);
+    console.info("[socket] result publish requested", { ...trace, event, room });
+  } catch (error) {
+    console.error("[socket] result publish failed", {
+      ...trace,
+      event,
+      room,
+      error: error.message,
+    });
+  }
+}
 
-  const { difficulty, totalTestCases, ...verdict } = await judge(data);
-  await Model.updateOne(
+// Judge once and store the verdict; a retry reuses the stored verdict
+async function judgeAndStore(Model, id, data, job) {
+  const trace = {
+    submissionId: String(id),
+    jobId: job?.id || null,
+    jobName: job?.name || null,
+  };
+  let doc = await Model.findById(id);
+  if (!doc) {
+    console.error("[submission] document missing before execution", trace);
+    return null;
+  }
+  if (doc.status !== "pending") {
+    console.info("[submission] reusing persisted verdict", { ...trace, status: doc.status });
+    return doc;
+  }
+
+  const { difficulty, totalTestCases, ...verdict } = await judge({ ...data, job });
+  const update = await Model.updateOne(
     { _id: id, status: "pending" },
     { $set: { ...verdict, testCasesTotal: totalTestCases } }
   );
-  return Model.findById(id);
+  doc = await Model.findById(id);
+  console.info("[submission] verdict persisted", {
+    ...trace,
+    status: doc?.status || null,
+    modifiedCount: update.modifiedCount,
+  });
+  return doc;
 }
 
 const toPayload = (doc) => ({
@@ -33,9 +64,9 @@ const toPayload = (doc) => ({
   errorMessage: doc.errorMessage,
 });
 
-async function practice(data) {
+async function practice(data, job) {
   const { submissionId, userId, problemId } = data;
-  const doc = await judgeAndStore(Submission, submissionId, data);
+  const doc = await judgeAndStore(Submission, submissionId, data, job);
   if (!doc) return null;
 
   if (doc.status === "accepted") {
@@ -46,19 +77,27 @@ async function practice(data) {
     );
   }
 
-  emit(`user-${userId}`, "submission_result", toPayload(doc));
+  emitSafely(`user-${userId}`, "submission_result", toPayload(doc), {
+    submissionId: String(submissionId),
+    jobId: job?.id || null,
+  });
   return { status: doc.status };
 }
 
-async function contest(data) {
+async function contest(data, job) {
   const { submissionId, userId, problemId, contestId } = data;
-  const doc = await judgeAndStore(ContestSubmission, submissionId, data);
+  const doc = await judgeAndStore(ContestSubmission, submissionId, data, job);
   if (!doc) return null;
 
   if (doc.status === "accepted") {
     // submittedAt is the time the user clicked submit, not the judging time
     await recordSolve({ contestId, userId, problemId, solvedAt: doc.submittedAt });
-    emit(`contest-${contestId}`, "contest:leaderboard_update", await computeLeaderboard(contestId));
+    emitSafely(
+      `contest-${contestId}`,
+      "contest:leaderboard_update",
+      await computeLeaderboard(contestId),
+      { submissionId: String(submissionId), jobId: job?.id || null }
+    );
   }
   return { status: doc.status };
 }
@@ -70,12 +109,14 @@ const getStats = (userId) =>
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 
-async function duel(data) {
+async function duel(data, job) {
   const { roomId, userId, code, language, submittedAt } = data;
+  const trace = { submissionId: null, jobId: job?.id || null, roomId: String(roomId) };
   const room = await DuelRoom.findById(roomId);
   if (!room) throw new Error("Duel room not found");
 
-  const verdict = await judge({ problemId: room.problemId, code, language });
+  console.info("[duel] judging started", trace);
+  const verdict = await judge({ problemId: room.problemId, code, language, job });
   const { testCasesPassed, totalTestCases, runtime, memory, difficulty } = verdict;
   const accepted = verdict.status === "accepted";
 
@@ -97,14 +138,21 @@ async function duel(data) {
       },
     }
   );
+  console.info("[duel] player execution saved", {
+    ...trace,
+    userId,
+    accepted,
+    testCasesPassed,
+    totalTestCases,
+  });
 
-  emit(room.roomCode, "duel:progress", {
+  emitSafely(room.roomCode, "duel:progress", {
     userId,
     testCasesPassed,
     total: totalTestCases,
     percent: Math.round((testCasesPassed / totalTestCases) * 100),
     allPassed: accepted,
-  });
+  }, trace);
 
   const result = { accepted, won: false, testCasesPassed, totalTestCases, runtime, memory };
   if (!accepted) return result;
@@ -149,7 +197,7 @@ async function duel(data) {
   loser.winStreak = 0;
   await Promise.all([winner.save(), loser.save()]);
 
-  emit(finished.roomCode, "duel:finished", {
+  emitSafely(finished.roomCode, "duel:finished", {
     winnerId: userId,
     winnerGain: elo.winnerGain,
     loserLoss: elo.loserLoss,
@@ -159,23 +207,40 @@ async function duel(data) {
     totalTestCases,
     difficulty,
     kFactorUsed: elo.kFactorUsed,
-  });
+  }, trace);
 
   return { ...result, ratingChange: `+${elo.winnerGain}`, newRating: elo.newWinnerRating };
 }
 
 // Called when all retries are used up
-async function onFinalFailure(name, data) {
+async function onFinalFailure(name, data, reason) {
   if (name === "duel") return; // the client sees the failed job while polling
 
   const Model = name === "contest" ? ContestSubmission : Submission;
-  await Model.updateOne(
+  const trace = {
+    submissionId: String(data.submissionId),
+    jobId: data.jobId || null,
+    jobName: name,
+  };
+  const update = await Model.updateOne(
     { _id: data.submissionId, status: "pending" },
-    { $set: { status: "error", errorMessage: "Judge is unavailable. Please submit again." } }
+    {
+      $set: {
+        status: "error",
+        errorMessage: reason || "Code execution service is unavailable. Please submit again.",
+      },
+    }
   );
+  console.error("[submission] final failure persisted", {
+    ...trace,
+    modifiedCount: update.modifiedCount,
+    reason: reason || "execution service unavailable",
+  });
   if (name === "practice") {
     const doc = await Model.findById(data.submissionId);
-    if (doc) emit(`user-${data.userId}`, "submission_result", toPayload(doc));
+    if (doc) {
+      emitSafely(`user-${data.userId}`, "submission_result", toPayload(doc), trace);
+    }
   }
 }
 

@@ -55,16 +55,13 @@ print(a + b)`,
 };
 
 // ── status meta ──
-// `internal_error` covers Judge0-side failures (status_id >= 13) that
-// aren't the user's fault — distinct from a plain "request_failed"
-// (network/axios failure) or "runtime_error" (their code blew up).
 const STATUS_META = {
   success: { label: 'Ran successfully', dot: 'bg-emerald-400', text: 'text-emerald-400' },
-  compile_error: { label: 'Compile error', dot: 'bg-amber-400', text: 'text-amber-400' },
-  runtime_error: { label: 'Runtime error', dot: 'bg-rose-400', text: 'text-rose-400' },
   timeout: { label: 'Time limit exceeded', dot: 'bg-amber-400', text: 'text-amber-400' },
+  memory_limit_exceeded: { label: 'Memory limit exceeded', dot: 'bg-amber-400', text: 'text-amber-400' },
+  output_truncated: { label: 'Output truncated', dot: 'bg-amber-400', text: 'text-amber-400' },
+  execution_error: { label: 'Execution error', dot: 'bg-rose-400', text: 'text-rose-400' },
   request_failed: { label: 'Request failed', dot: 'bg-rose-400', text: 'text-rose-400' },
-  internal_error: { label: 'Judge server error', dot: 'bg-rose-400', text: 'text-rose-400' },
 };
 
 // ── best-effort error-location parsing ──

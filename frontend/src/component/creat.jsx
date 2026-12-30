@@ -374,7 +374,7 @@ function AdminPanel() {
                         Driver Code <span className="text-white/30 font-normal">(never shown to user — reads stdin, calls function, prints output)</span>
                       </label>
                       <div className="bg-orange-500/5 border border-orange-500/20 rounded-lg px-4 py-2 mb-2 text-xs text-orange-300/70 font-mono">
-                        ⚠ This is injected by your backend before sending to Judge0. Do not include the function here.
+                        ⚠ This is injected by your backend before sending to OnlineCompiler. Do not include the function here.
                       </div>
                       <textarea
                         {...register(`driverCode.${index}.code`)}

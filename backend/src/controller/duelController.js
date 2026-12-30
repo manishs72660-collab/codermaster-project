@@ -2,6 +2,7 @@ const DuelRoom = require("../models/DuelRoom");
 const DuelStats = require("../models/DuelStats");
 const Problem = require("../models/problemschema");
 const { submissionQueue } = require("../queues/submissionQueue");
+const { getCompilerId, normalizeLanguage } = require("../services/onlineCompiler");
 
 // ─── Generate random 6-char room code ────────────────────────────────────────
 const generateRoomCode = () => {
@@ -141,7 +142,12 @@ const submitDuelCode = async (req, res) => {
     const { roomId } = req.params;
     const { code, language: rawLanguage } = req.body;
 
-    const language = rawLanguage === "cpp" ? "c++" : rawLanguage;
+    const language = normalizeLanguage(rawLanguage);
+    try {
+      getCompilerId(language);
+    } catch {
+      return res.status(400).json({ message: `Unsupported language: ${rawLanguage}` });
+    }
 
     const duelRoom = await DuelRoom.findById(roomId).populate('problemId');
     if (!duelRoom) return res.status(404).json({ message: "Duel room not found" });
@@ -158,7 +164,7 @@ const submitDuelCode = async (req, res) => {
     const problem = duelRoom.problemId;
 
     const driverEntry = problem.driverCode?.find(
-      (d) => d.language.toLowerCase() === language.toLowerCase()
+      (d) => normalizeLanguage(d.language) === language
     );
     if (!driverEntry) return res.status(400).json({ message: `No driver code for: ${language}` });
 

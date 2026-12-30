@@ -92,6 +92,15 @@ const ProblemPage = () => {
   const { user } = useSelector((state) => state.auth) || {};
   const userRole = user?.role;
 
+  const finishSubmission = useCallback((result) => {
+    pendingSubmissionIdRef.current = null;
+    setSubmitResult({ ...result, pending: false });
+    setSubmitCount((count) => count + 1);
+    setIsSubmitting(false);
+    setTimerRunning(false);
+    setActiveRightTab('result');
+  }, []);
+
   useEffect(() => {
     if (!user?._id) return;
 
@@ -105,12 +114,8 @@ const ProblemPage = () => {
         return;
       }
 
-      pendingSubmissionIdRef.current = null;
-      setSubmitResult(result);
-      setSubmitCount((count) => count + 1);
-      setIsSubmitting(false);
-      setTimerRunning(false);
-      setActiveRightTab('result');
+      console.info('[submission] final result received over Socket.IO', { submissionId });
+      finishSubmission(result);
     };
 
     socket.on('submission_result', handleSubmissionResult);
@@ -118,7 +123,58 @@ const ProblemPage = () => {
       socket.off('submission_result', handleSubmissionResult);
       socketRef.current = null;
     };
-  }, [user?._id]);
+  }, [user?._id, finishSubmission]);
+
+  useEffect(() => {
+    const submissionId = submitResult?.pending && submitResult?.submissionId
+      ? String(submitResult.submissionId)
+      : null;
+    if (!submissionId || !user?._id) return undefined;
+
+    let cancelled = false;
+    let timer;
+    let delay = 1000;
+    let failedPolls = 0;
+
+    const pollStatus = async () => {
+      try {
+        const response = await axiosClient.get(`/code/submission/${submissionId}/status`);
+        if (cancelled || pendingSubmissionIdRef.current !== submissionId) return;
+        failedPolls = 0;
+
+        if (response.data?.status && response.data.status !== 'pending') {
+          console.info('[submission] final result retrieved by polling', { submissionId });
+          finishSubmission({
+            ...response.data,
+            accepted: response.data.status === 'accepted',
+            error: response.data.errorMessage || response.data.error,
+          });
+          return;
+        }
+      } catch (error) {
+        if (cancelled || pendingSubmissionIdRef.current !== submissionId) return;
+        failedPolls += 1;
+        if (failedPolls === 1 || failedPolls % 6 === 0) {
+          console.warn('[submission] status poll failed; will retry', {
+            submissionId,
+            httpStatus: error?.response?.status || null,
+            consecutiveFailures: failedPolls,
+          });
+        }
+      }
+
+      if (!cancelled && pendingSubmissionIdRef.current === submissionId) {
+        timer = setTimeout(pollStatus, delay);
+        delay = Math.min(delay * 2, 5000);
+      }
+    };
+
+    timer = setTimeout(pollStatus, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [submitResult?.pending, submitResult?.submissionId, user?._id, finishSubmission]);
 
   const canViewOfficialSolutions = SOLUTION_ACCESS_ROLES.includes((userRole || '').toLowerCase());
   // Any user who is admin/collageadmin can moderate (delete) other people's posts & messages.
@@ -375,17 +431,6 @@ const ProblemPage = () => {
     if (isSubmitting) return;
 
     const activeSocket = socketRef.current;
-    if (!activeSocket?.connected || !activeSocket.id) {
-      setSubmitResult({
-        accepted: false,
-        error: 'Live result connection is not ready. Please wait a moment and try again.',
-        passedTestCases: 0,
-        totalTestCases: 0,
-      });
-      setSubmitCount((count) => count + 1);
-      setActiveRightTab('result');
-      return;
-    }
 
     setIsSubmitting(true);
     setSubmitResult(null);
@@ -399,7 +444,11 @@ const ProblemPage = () => {
       const response = await axiosClient.post(
         `/code/submit/${problemId}`,
         { code, language: selectedLanguage },
-        { headers: { 'x-socket-id': activeSocket.id } }
+        {
+          headers: activeSocket?.connected && activeSocket.id
+            ? { 'x-socket-id': activeSocket.id }
+            : {},
+        }
       );
       const { submissionId } = response.data;
       if (!submissionId) {
@@ -407,6 +456,10 @@ const ProblemPage = () => {
       }
 
       const submissionKey = String(submissionId);
+      console.info('[submission] pending response received', {
+        submissionId: submissionKey,
+        socketConnected: Boolean(activeSocket?.connected),
+      });
       pendingSubmissionIdRef.current = submissionKey;
       const earlyResult = earlySubmissionResultsRef.current.get(submissionKey);
       earlySubmissionResultsRef.current.clear();
@@ -2296,17 +2349,17 @@ const ProblemPage = () => {
                     {runResult.testCases?.length > 0 && (
                       <div className="cm-tc-summary-strip">
                         <span className="count pass">
-                          {runResult.success ? runResult.testCases.length : runResult.testCases.filter(tc => tc.status_id === 3).length}
+                          {runResult.success ? runResult.testCases.length : runResult.testCases.filter(tc => tc.passed).length}
                         </span>
                         <span className="lbl">passed</span>
                         <span style={{ color: 'var(--di)' }}>·</span>
                         <span className="count fail">
-                          {runResult.success ? 0 : runResult.testCases.filter(tc => tc.status_id !== 3).length}
+                          {runResult.success ? 0 : runResult.testCases.filter(tc => !tc.passed).length}
                         </span>
                         <span className="lbl">failed</span>
                         <div className="cm-tc-dots">
                           {runResult.testCases.map((tc, i) => {
-                            const passed = runResult.success ? true : tc.status_id === 3;
+                            const passed = runResult.success ? true : tc.passed;
                             return <div key={i} className={`cm-tc-dot ${passed ? 'p' : 'f'}`} title={`Case ${i + 1}: ${passed ? 'Passed' : 'Failed'}`} />;
                           })}
                         </div>
@@ -2315,9 +2368,8 @@ const ProblemPage = () => {
 
                     <div className="cm-tc-list">
                       {runResult.testCases?.map((tc, i) => {
-                        const passed = runResult.success ? true : tc.status_id === 3;
-                        // BUGFIX: show the per-case stderr/compile message when a case fails and the
-                        // judge provided one (e.g. runtime error on this specific input) — previously
+                        const passed = runResult.success ? true : tc.passed;
+                        // Show the provider's execution details for a failed case.
                         // this info was dropped entirely.
                         const tcError = tc.stderr || tc.compile_output || tc.error_message;
                         return (
