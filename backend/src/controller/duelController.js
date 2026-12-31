@@ -283,6 +283,13 @@ const getDuelReplay = async (req, res) => {
     if (!duelRoom) return res.status(404).json({ message: "Room not found" });
     if (duelRoom.status !== 'finished') return res.status(400).json({ message: "Duel is not finished yet" });
 
+    const userId = req.result._id.toString();
+    const isPlayer = [duelRoom.player1, duelRoom.player2].some(
+      (player) => player?.userId?._id?.toString() === userId
+        || player?.userId?.toString() === userId
+    );
+    if (!isPlayer) return res.status(403).json({ message: "You were not part of this duel" });
+
     res.status(200).json({
       problem: duelRoom.problemId,
       winnerId: duelRoom.winnerId,
@@ -333,9 +340,18 @@ const getDuelRoom = async (req, res) => {
     const room = duelRoom.toObject();
     room.problemId = hideTestCases(room.problemId);
 
-    // Nobody may read another player's code while the duel is running
-    if (room.status !== 'finished') {
-      const me = req.result._id.toString();
+    const me = req.result._id.toString();
+    const isPlayer = [room.player1, room.player2].some(
+      (player) => player?.userId?._id?.toString() === me
+        || player?.userId?.toString() === me
+    );
+    // Keep spectator room metadata public to authenticated users, but never
+    // expose source code to anyone who did not play the duel.
+    if (!isPlayer) {
+      for (const player of [room.player1, room.player2]) {
+        if (player) delete player.code;
+      }
+    } else if (room.status !== 'finished') {
       for (const player of [room.player1, room.player2]) {
         if (player && player.userId?._id?.toString() !== me) delete player.code;
       }
@@ -385,9 +401,12 @@ const getDuelLeaderboard = async (req, res) => {
     const leaderboard = await DuelStats.find()
       .sort({ rating: -1 })
       .limit(20)
-      .populate('userId', 'firstName emailId');
+      .populate('userId', 'firstName profileImage');
 
-    res.status(200).json(leaderboard);
+    res.status(200).json(leaderboard.map((entry, index) => ({
+      ...entry.toObject(),
+      rank: index + 1,
+    })));
   } catch (err) {
     res.status(500).json({ message: "Internal Server Error", error: err.message });
   }

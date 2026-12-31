@@ -7,6 +7,8 @@ const mandatoryField = ["firstName","emailId","password"]
             throw new Error("Fields Missing");
         if(!validator.isEmail(data.emailId))
             throw new Error("Invalid Email");
+        if(typeof data.password !== "string" || data.password.length < 8)
+            throw new Error("Password must be at least 8 characters long");
         if(!(data.firstName.length>=3 && data.firstName.length<=20))
             throw new Error("Name should have atleast 3 char and atmost 20 char");
         const {emailId}=data;

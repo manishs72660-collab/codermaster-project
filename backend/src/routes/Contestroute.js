@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 
 const userAuth = require('../middleware/userauth');
+const collegeContestScope = require('../middleware/collegeContestScope');
+const expensiveRateLimit = require('../middleware/expensiveRateLimit');
 const {
     isAdmin,
     isContestOwner,
@@ -53,37 +55,37 @@ router.post('/join', userAuth, joinContestByCode);
 // ════════════════════════════════════════════════════
 
 // Get single contest info
-router.get('/:id', userAuth, contestExists, getContestById);
+router.get('/:id', userAuth, contestExists, collegeContestScope, getContestById);
 
 // Register for a PUBLIC contest (private contests are rejected — use /contest/join)
-router.post('/:id/register', userAuth, contestExists, registerForContest);
+router.post('/:id/register', userAuth, contestExists, collegeContestScope, registerForContest);
 
 // Update a contest. contestExists must run first so isContestOwner has
 // req.contest to check ownership against: Admin can edit any contest,
 // CollageAdmin only contests they personally created.
-router.put('/:id/update', userAuth, contestExists, isContestOwner, updateContest);
+router.put('/:id/update', userAuth, contestExists, collegeContestScope, isContestOwner, updateContest);
 
 // Delete a contest — same ownership rule as update.
-router.delete('/:id/delete', userAuth, contestExists, isContestOwner, deleteContest);
+router.delete('/:id/delete', userAuth, contestExists, collegeContestScope, isContestOwner, deleteContest);
 
 // Get all problems of a contest
-router.get('/:id/problems', userAuth, contestExists, contestStarted, isRegistered, getContestProblems);
+router.get('/:id/problems', userAuth, contestExists, collegeContestScope, contestStarted, isRegistered, getContestProblems);
 
 // Get a single problem in the contest
-router.get('/:id/problem/:problemId', userAuth, contestExists, contestStarted, isRegistered, getContestProblem);
+router.get('/:id/problem/:problemId', userAuth, contestExists, collegeContestScope, contestStarted, isRegistered, getContestProblem);
 
 // Submit code for a contest problem
-router.post('/:id/submit/:problemId', userAuth, contestExists, contestStarted, contestOngoing, isRegistered, contestSubmit);
+router.post('/:id/submit/:problemId', userAuth, contestExists, collegeContestScope, contestStarted, contestOngoing, isRegistered, expensiveRateLimit('contestSubmission'), contestSubmit);
 
 // Report a tab-switch / minimize violation (registered participants only,
 // tracked while the contest is live — see reportViolation for the gating).
-router.post('/:id/violation', userAuth, contestExists, isRegistered, reportViolation);
+router.post('/:id/violation', userAuth, contestExists, collegeContestScope, isRegistered, reportViolation);
 
 // Get leaderboard (per-contest)
-router.get('/:id/leaderboard', userAuth, contestExists, contestStarted, getLeaderboard);
+router.get('/:id/leaderboard', userAuth, contestExists, collegeContestScope, contestStarted, getLeaderboard);
 
 // Get my own submissions in a contest
-router.get('/:id/my-submissions', userAuth, contestExists, getMySubmissions);
+router.get('/:id/my-submissions', userAuth, contestExists, collegeContestScope, getMySubmissions);
 
 
 module.exports = router;

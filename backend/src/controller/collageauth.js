@@ -128,16 +128,31 @@ const getAllColleges = async (req, res) => {
   }
 };
 
-// Platform admin (or that college's own admin, via collegeScope) can edit
-// name/plan/active-status. The ManageColleges edit modal sends all three;
-// the College Admin Dashboard doesn't call this at all right now.
+// College admins may edit only their college's display name. Subscription
+// and activation controls are reserved for platform administrators.
 const updateCollege = async (req, res) => {
   try {
     const { collegeId } = req.params;
-    const allowedUpdates = ["Collage_name", "plan", "isActive"];
+    const allowedUpdates = req.result.role === "Admin"
+      ? ["Collage_name", "plan", "isActive"]
+      : ["Collage_name"];
+    const unsupportedFields = Object.keys(req.body).filter(
+      (key) => !allowedUpdates.includes(key)
+    );
+    if (unsupportedFields.length) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to update these college fields",
+        fields: unsupportedFields,
+      });
+    }
+
     const updates = {};
     for (const key of allowedUpdates) {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
+    }
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, message: "No supported college fields provided" });
     }
 
     const college = await College.findByIdAndUpdate(collegeId, updates, {

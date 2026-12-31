@@ -7,6 +7,7 @@ const Problem = require('../models/problemschema');
 const { submissionQueue } = require('../queues/submissionQueue');
 const { computeLeaderboard } = require('../services/leaderboard');
 const { getCompilerId, normalizeLanguage } = require('../services/onlineCompiler');
+const { hasCollegeAccess } = require('../middleware/collegeContestScope');
 
 const generateJoinCode = () => {
     return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
@@ -162,16 +163,19 @@ const getContestById = async (req, res) => {
             .populate('problems', 'title difficulty');
 
         if (!contest) return res.status(404).json({ message: 'Contest not found' });
+        const userId = req.result?._id?.toString();
+        const isRegistered = contest.participants.some((p) => p.toString() === userId);
+        const creatorId = contest.createdBy?._id?.toString() || contest.createdBy?.toString();
+        const isCreator = creatorId === userId;
+        if (!contest.isPublic && !isRegistered && !isCreator && req.result?.role !== 'Admin') {
+            return res.status(403).json({ message: 'You are not allowed to view this private contest' });
+        }
 
         const now = new Date();
         const computedStatus =
             now < contest.startTime ? 'upcoming'
             : now <= contest.endTime ? 'ongoing'
             : 'ended';
-
-        const isRegistered = contest.participants.some(
-            (p) => p.toString() === req.result?._id?.toString()
-        );
 
         let isDisqualified = false;
         let violationCount = 0;
@@ -185,7 +189,6 @@ const getContestById = async (req, res) => {
         }
 
         const contestObj = contest.toObject();
-        const isCreator = contest.createdBy?._id?.toString() === req.result?._id?.toString();
         if (contestObj.isPublic === false && !isRegistered && !isCreator) {
             delete contestObj.joinCode;
         }
@@ -261,6 +264,9 @@ const joinContestByCode = async (req, res) => {
         const contest = await Contest.findOne({ joinCode: code.trim().toUpperCase() });
         if (!contest) {
             return res.status(404).json({ message: 'Invalid join code' });
+        }
+        if (!hasCollegeAccess(req.result, contest)) {
+            return res.status(403).json({ message: 'You can only join contests for your college' });
         }
 
         const now = new Date();

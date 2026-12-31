@@ -33,19 +33,16 @@ const adminMiddleware = async (req, res, next) => {
       return res.status(401).json({ message: "Invalid token" });
     }
 
-    const { _id, role } = payload;
+    const { _id } = payload;
     if (!_id) {
       return res.status(401).json({ message: "Id is missing" });
     }
-    // was `role != 'admin'` - schema enum is "Admin"/"User" (capital A),
-    // so this previously rejected every real admin token
-    if (role !== "Admin") {
-      return res.status(403).json({ message: "Invalid Admin" });
-    }
-
     const result = await User.findById(_id).select("-password");
     if (!result) {
       return res.status(401).json({ message: "User doesn't exist" });
+    }
+    if (result.role !== "Admin") {
+      return res.status(403).json({ message: "Invalid Admin" });
     }
 
     req.result = result;

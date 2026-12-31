@@ -1,20 +1,34 @@
 const { getCompilerId, normalizeLanguage, runTestCases } = require("../services/onlineCompiler");
 const Problem = require("../models/problemschema");
 const SolutionVideo = require("../models/solutionvideo");
-const Contest = require("../models/Contest");
-const DuelRoom = require("../models/DuelRoom");
 const { buildFullCode } = require("./userproblem"); // adjust path/filename to match your actual file
 
 const updateproblem = async (req, res) => {
   const { id } = req.params;
-  const { title, description, difficulty, tags,
-    visibleTestCases, hiddenTestCases, startCode,
-    driverCode, referenceSolution, problemCreator
-  } = req.body;
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ message: "A problem update object is required" });
+    }
+
+    const {
+      title, description, difficulty, tags,
+      visibleTestCases, hiddenTestCases, startCode,
+      driverCode, referenceSolution,
+    } = req.body;
 
     if (!id) {
       return res.status(400).send("Missing ID Field");
+    }
+
+    const allowedFields = [
+      "title", "description", "difficulty", "tags", "visibleTestCases",
+      "hiddenTestCases", "startCode", "driverCode", "referenceSolution",
+    ];
+    const unexpectedFields = Object.keys(req.body).filter(
+      (field) => !allowedFields.includes(field)
+    );
+    if (unexpectedFields.length) {
+      return res.status(400).json({ message: "Unsupported problem fields", fields: unexpectedFields });
     }
 
     const DsaProblem = await Problem.findById(id);
@@ -22,7 +36,17 @@ const updateproblem = async (req, res) => {
       return res.status(404).send("ID is not persent in server");
     }
 
-    for (const { language, completeCode, solutionCode } of referenceSolution) {
+    if (referenceSolution !== undefined && !Array.isArray(referenceSolution)) {
+      return res.status(400).json({ message: "referenceSolution must be an array" });
+    }
+
+    const testCasesToValidate = visibleTestCases ?? DsaProblem.visibleTestCases;
+    const driverCodeToUse = driverCode ?? DsaProblem.driverCode;
+    if (referenceSolution?.length && (!Array.isArray(testCasesToValidate) || !testCasesToValidate.length)) {
+      return res.status(400).json({ message: "Visible test cases are required to validate reference solutions" });
+    }
+
+    for (const { language, completeCode, solutionCode } of referenceSolution || []) {
 
       const normalizedLanguage = normalizeLanguage(language);
       getCompilerId(normalizedLanguage);
@@ -31,7 +55,7 @@ const updateproblem = async (req, res) => {
 
       if (solutionCode) {
         // New style: wrap function + driver, same as createProblem
-        const driver = driverCode?.find(
+        const driver = driverCodeToUse?.find(
           (d) => normalizeLanguage(d.language) === normalizedLanguage
         );
         if (!driver) {
@@ -48,7 +72,7 @@ const updateproblem = async (req, res) => {
       const testResult = await runTestCases({
         code: finalCode,
         language: normalizedLanguage,
-        testCases: visibleTestCases,
+        testCases: testCasesToValidate,
       });
 
       for (const [index, test] of testResult.entries()) {
@@ -67,7 +91,12 @@ const updateproblem = async (req, res) => {
 
     }
 
-    const newProblem = await Problem.findByIdAndUpdate(id, { ...req.body }, { runValidators: true, new: true });
+    const updates = Object.fromEntries(
+      allowedFields
+        .filter((field) => req.body[field] !== undefined)
+        .map((field) => [field, req.body[field]])
+    );
+    const newProblem = await Problem.findByIdAndUpdate(id, updates, { runValidators: true, new: true });
     res.status(200).send(newProblem);
   }
   catch (err) {
@@ -119,26 +148,11 @@ const getProblemById = async (req, res) => {
       return res.status(400).send("ID is Missing");
 
     const getProblem = await Problem.findById(id)
-      .select('_id title description difficulty tags visibleTestCases startCode referenceSolution')
+      .select('_id title description difficulty tags visibleTestCases startCode')
       .lean();
 
     if (!getProblem)
       return res.status(404).send("Problem is Missing");
-
-    // Hide solutions while the problem is in a contest or in my live duel
-    if (!["Admin", "CollageAdmin"].includes(req.result.role)) {
-      const userId = req.result._id;
-      const [inContest, inDuel] = await Promise.all([
-        Contest.exists({ problems: id, endTime: { $gte: new Date() } }),
-        DuelRoom.exists({
-          problemId: id,
-          status: "active",
-          startedAt: { $gte: new Date(Date.now() - 3 * 60 * 60 * 1000) },
-          $or: [{ "player1.userId": userId }, { "player2.userId": userId }],
-        }),
-      ]);
-      if (inContest || inDuel) getProblem.referenceSolution = [];
-    }
 
     const videos = await SolutionVideo.findOne({ problemId: id });
 
@@ -240,6 +254,17 @@ const problemsearch = async (req, res) => {
         $match: match
       });
     }
+    pipeline.push({
+      $project: {
+        _id: 1,
+        title: 1,
+        description: 1,
+        difficulty: 1,
+        tags: 1,
+        visibleTestCases: 1,
+        startCode: 1,
+      },
+    });
     const results = await Problem.aggregate(pipeline);
     res.json(results);
 

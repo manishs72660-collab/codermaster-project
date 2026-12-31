@@ -122,6 +122,12 @@ const createAccount = async ({
   role = "User",
   collegeId,
 }) => {
+  if (typeof password !== "string" || password.length < 8) {
+    const err = new Error("Password must be at least 8 characters long");
+    err.statusCode = 400;
+    throw err;
+  }
+
   const normalizedEmail = normalizeEmail(emailId);
 
   const existingUser = await User.findOne({

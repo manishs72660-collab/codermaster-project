@@ -20,7 +20,7 @@ const createPost = async (req, res) => {
       relatedProblem: relatedProblem || null,
     });
 
-    const populated = await post.populate("author", "firstName lastName emailId");
+    const populated = await post.populate("author", "firstName lastName profileImage");
     res.status(201).json(populated);
   } catch (err) {
     res.status(500).json({ message: "Error creating post: " + err.message });
@@ -40,7 +40,7 @@ const getAllPosts = async (req, res) => {
     const skip = (Number(page) - 1) * Number(limit);
 
     let posts = await Post.find(filter)
-      .populate("author", "firstName lastName emailId")
+      .populate("author", "firstName lastName profileImage")
       .select("-comments.body") // don't ship full comment bodies in feed, only counts needed
       .lean();
 
@@ -82,8 +82,8 @@ const getPostById = async (req, res) => {
     const userId = req.result?._id;
 
     const post = await Post.findById(id)
-      .populate("author", "firstName lastName emailId")
-      .populate("comments.author", "firstName lastName emailId")
+      .populate("author", "firstName lastName profileImage")
+      .populate("comments.author", "firstName lastName profileImage")
       .lean();
 
     if (!post) return res.status(404).json({ message: "Post not found" });
@@ -169,7 +169,7 @@ const addComment = async (req, res) => {
     post.comments.push({ author: userId, body: trimmedBody });
     await post.save();
 
-    const populated = await post.populate("comments.author", "firstName lastName emailId");
+    const populated = await post.populate("comments.author", "firstName lastName profileImage");
     const newComment = populated.comments[populated.comments.length - 1];
 
     res.status(201).json(newComment);

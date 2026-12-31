@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const McqContest = require('../models/Mcqcontest');
 const McqSubmission = require('../models/Mcqsubmission');
+const { hasCollegeAccess } = require('../middleware/collegeContestScope');
 const McqContestRank = require('../models/Mcqcontestrank');
 
 const MAX_QUESTIONS = 20;
@@ -242,7 +243,11 @@ const getMcqContestById = async (req, res) => {
 
         const userId = req.result?._id?.toString();
         const isRegistered = contest.participants.some((p) => p.toString() === userId);
-        const isCreator = contest.createdBy?._id?.toString() === userId;
+        const creatorId = contest.createdBy?._id?.toString() || contest.createdBy?.toString();
+        const isCreator = creatorId === userId;
+        if (!contest.isPublic && !isRegistered && !isCreator && req.result?.role !== 'Admin') {
+            return res.status(403).json({ message: 'You are not allowed to view this private contest' });
+        }
 
         let isDisqualified = false;
         let violationCount = 0;
@@ -335,6 +340,9 @@ const joinMcqContestByCode = async (req, res) => {
         const contest = await McqContest.findOne({ joinCode: code.trim().toUpperCase() });
         if (!contest) {
             return res.status(404).json({ message: 'Invalid join code' });
+        }
+        if (!hasCollegeAccess(req.result, contest)) {
+            return res.status(403).json({ message: 'You can only join contests for your college' });
         }
 
         const now = new Date();
