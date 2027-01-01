@@ -81,6 +81,7 @@ const postSchema = new Schema(
 
 // helpful for feed sorting/filtering
 postSchema.index({ tags: 1, createdAt: -1 });
+postSchema.index({ isPinned: -1, createdAt: -1 });
 postSchema.index({ title: "text", body: "text" });
 
 const Post = mongoose.model("post", postSchema);

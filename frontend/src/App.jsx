@@ -1,58 +1,63 @@
 import {Routes, Route ,Navigate} from "react-router";
-import Login from "./pages/Login";
-import Signup from "./pages/Signup";
-import Homepage from "./pages/Homepage";
-import LandingPage from "./pages/LandingPage";
 import { useDispatch, useSelector } from 'react-redux';
 import { checkAuth } from "./authSlice";
-import { useEffect } from "react";
-import ProblemPage from "./pages/editor";
+import { lazy, Suspense, useEffect } from "react";
 import { fetchUserState } from "./userslice";
 import { fetchProblems } from "./problemslice";
-import Admin from "./pages/admin";
-import AdminPanel from "./component/creat";
-import DSAVisualizer from "./pages/visu";
-import Explore from "./pages/expore";
-import ProfilePage from "./pages/ProfilePage";
-import Community from "./pages/connect";
-import CommunityPostDetail from "./pages/Communitypostdetail";
-import Contest from "./pages/context";
-import AdminVideo from "./component/adminvideo";
-import AdminUpload from "./component/Adminupload";
-import ArenaChat from "./component/discord"
-import Updateproblem from "./component/updatepeoblem";
-import AdminUpdate from "./component/Adminupdate";
-// import UserProfile from "./component/profile";
-import DuelLobby from "./pages/DuelLobby";
-import DuelPage from "./pages/DuelPage";
-import DuelLeaderboard from "./pages/DuelLeaderboard";
-//import SystemDesignLearning from "./systemdesign/SystemDesignLearning";
-import ContestDetail from "./component/Contestdetail";
-import AdminCreateContest from "./component/creatcontest";
-import AdminManageContests from "./component/managecontext";
-import ContestProblemEditor from "./component/Contestproblemeditor";
-import CheatSheet from "./component/cheatsheet";
-import AdminListPage from "./pages/AdminListPage";
-import TimeComplexityVisualizer from "./component/complexity"
 import IncomingChatPopup from "./component/IncomingChatPopup"; 
 import socket, { socketConfigured } from "./utils/socket";
-import ChatRoomPage from "./pages/chatroompage";
-// -- college feature --
-import ManageColleges from "./component/Managecolleges";
-// import CollegeAdminDashboard from "./pages/CollegeadminDashboard";
-import CollegeAdminDashboard from "./pages/Collegeadmindashboard"
-import RegisterCollege from "./component/Registercollege";
-import CollegeRequests from "./pages/Collegerequests";
-import MakeAdmin from "./component/MakeAdmin";
-import CollegeLeaderboard from "./pages/Collegeleaderboard";
-import RoadmapExplorer from "./pages/roadmap";
-import DuelSpectate from "./pages/Duelspectate"
-import McqContestCreate from "./component/Mcqcontestcreate";
-import McqContestPlay from "./component/Mcqcontestplay";
-import AdminManageMcqContests from "./component/AdminManageMcqContests";
-import DesignProblemsPage from './pages/Designproblemspage';
-import DesignSolvePage from './pages/Designsolvepage';
-import Compiler from "./pages/Compiler";
+
+const Login = lazy(() => import("./pages/Login"));
+const Signup = lazy(() => import("./pages/Signup"));
+const Homepage = lazy(() => import("./pages/Homepage"));
+const LandingPage = lazy(() => import("./pages/LandingPage"));
+const ProblemPage = lazy(() => import("./pages/editor"));
+const Admin = lazy(() => import("./pages/admin"));
+const AdminPanel = lazy(() => import("./component/creat"));
+const DSAVisualizer = lazy(() => import("./pages/visu"));
+const Explore = lazy(() => import("./pages/expore"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const Community = lazy(() => import("./pages/connect"));
+const CommunityPostDetail = lazy(() => import("./pages/Communitypostdetail"));
+const Contest = lazy(() => import("./pages/context"));
+const AdminVideo = lazy(() => import("./component/adminvideo"));
+const AdminUpload = lazy(() => import("./component/Adminupload"));
+const ArenaChat = lazy(() => import("./component/discord"));
+const Updateproblem = lazy(() => import("./component/updateproblem"));
+const AdminUpdate = lazy(() => import("./component/Adminupdate"));
+const DuelLobby = lazy(() => import("./pages/DuelLobby"));
+const DuelPage = lazy(() => import("./pages/DuelPage"));
+const DuelLeaderboard = lazy(() => import("./pages/DuelLeaderboard"));
+const DuelSpectate = lazy(() => import("./pages/Duelspectate"));
+const ContestDetail = lazy(() => import("./component/Contestdetail"));
+const AdminCreateContest = lazy(() => import("./component/creatcontest"));
+const AdminManageContests = lazy(() => import("./component/managecontext"));
+const ContestProblemEditor = lazy(() => import("./component/Contestproblemeditor"));
+const CheatSheet = lazy(() => import("./component/cheatsheet"));
+const AdminListPage = lazy(() => import("./pages/AdminListPage"));
+const TimeComplexityVisualizer = lazy(() => import("./component/complexity"));
+const ChatRoomPage = lazy(() => import("./pages/chatroompage"));
+const ManageColleges = lazy(() => import("./component/Managecolleges"));
+const CollegeAdminDashboard = lazy(() => import("./pages/Collegeadmindashboard"));
+const RegisterCollege = lazy(() => import("./component/Registercollege"));
+const CollegeRequests = lazy(() => import("./pages/Collegerequests"));
+const MakeAdmin = lazy(() => import("./component/MakeAdmin"));
+const CollegeLeaderboard = lazy(() => import("./pages/Collegeleaderboard"));
+const RoadmapExplorer = lazy(() => import("./pages/roadmap"));
+const McqContestCreate = lazy(() => import("./component/Mcqcontestcreate"));
+const McqContestPlay = lazy(() => import("./component/Mcqcontestplay"));
+const AdminManageMcqContests = lazy(() => import("./component/AdminManageMcqContests"));
+const DesignProblemsPage = lazy(() => import("./pages/Designproblemspage"));
+const DesignSolvePage = lazy(() => import("./pages/Designsolvepage"));
+const Compiler = lazy(() => import("./pages/Compiler"));
+
+function RouteLoadingFallback() {
+  return (
+    <div role="status" aria-live="polite" style={{ minHeight: "50vh", display: "grid", placeItems: "center" }}>
+      Loading...
+    </div>
+  );
+}
 function App(){
   const dispatch = useDispatch();
   const { isAuthenticated, user } = useSelector((state) => state.auth);
@@ -89,6 +94,7 @@ function App(){
   return(
   <>
   {isAuthenticated && (user?.role === "CollageAdmin" || user?.role === "Admin") && <IncomingChatPopup />}
+    <Suspense fallback={<RouteLoadingFallback />}>
     <Routes>
       <Route path="/" element={isAuthenticated ? <Homepage /> : <LandingPage />}></Route>
       <Route path="/login" element={isAuthenticated?<Navigate to="/" />:<Login></Login>}></Route>
@@ -150,6 +156,7 @@ function App(){
   <Route path="/design-problems/:slug" element={<DesignSolvePage />} />
    <Route path="/compile" element={<Compiler/>} />
     </Routes>
+    </Suspense>
   </>
   )
 }

@@ -37,37 +37,95 @@ const getAllPosts = async (req, res) => {
     if (tag && tag !== "all") filter.tags = tag;
     if (search) filter.$text = { $search: search };
 
-    const skip = (Number(page) - 1) * Number(limit);
+    const safePage = Math.max(Number.parseInt(page, 10) || 1, 1);
+    const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 10, 1), 50);
+    const skip = (safePage - 1) * safeLimit;
 
-    let posts = await Post.find(filter)
-      .populate("author", "firstName lastName profileImage")
-      .select("-comments.body") // don't ship full comment bodies in feed, only counts needed
-      .lean();
+    let posts;
+    let total;
 
-    // "hot" = upvote count weighted lightly by recency; "new" = createdAt desc
     if (sort === "hot") {
-      posts.sort((a, b) => {
-        const scoreA = a.upvotes.length - hoursSince(a.createdAt) * 0.05;
-        const scoreB = b.upvotes.length - hoursSince(b.createdAt) * 0.05;
-        return scoreB - scoreA;
-      });
-    } else {
-      posts.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    }
+      const now = Date.now();
+      const pipeline = [
+        { $match: filter },
+        {
+          $addFields: {
+            hotScore: {
+              $subtract: [
+                { $size: { $ifNull: ["$upvotes", []] } },
+                {
+                  $multiply: [
+                    {
+                      $divide: [
+                        { $subtract: [now, "$createdAt"] },
+                        3600000,
+                      ],
+                    },
+                    0.05,
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        { $sort: { hotScore: -1, createdAt: -1, _id: -1 } },
+        {
+          $facet: {
+            posts: [
+              { $skip: skip },
+              { $limit: safeLimit },
+              { $lookup: {
+                from: "users",
+                localField: "author",
+                foreignField: "_id",
+                as: "authorInfo",
+              } },
+              {
+                $set: {
+                  author: { $arrayElemAt: ["$authorInfo", 0] },
+                },
+              },
+              {
+                $project: {
+                  authorInfo: 0,
+                  "author.password": 0,
+                  "author.emailId": 0,
+                },
+              },
+            ],
+            total: [{ $count: "count" }],
+          },
+        },
+      ];
 
-    const total = posts.length;
-    posts = posts.slice(skip, skip + Number(limit));
+      const [result] = await Post.aggregate(pipeline);
+      posts = result.posts;
+      total = result.total[0]?.count || 0;
+    } else {
+      [posts, total] = await Promise.all([
+        Post.find(filter)
+          .populate("author", "firstName lastName profileImage")
+          .select("-comments.body")
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .lean(),
+        Post.countDocuments(filter),
+      ]);
+    }
 
     const shaped = posts.map((p) => ({
       ...p,
-      upvoteCount: p.upvotes.length,
-      commentCount: p.comments.length,
-      isUpvoted: userId ? p.upvotes.some((id) => id.toString() === userId.toString()) : false,
+      upvoteCount: p.upvotes?.length || 0,
+      commentCount: p.comments?.length || 0,
+      isUpvoted: userId && p.upvotes
+        ? p.upvotes.some((id) => id.toString() === userId.toString())
+        : false,
       comments: undefined,
       upvotes: undefined,
     }));
 
-    res.status(200).json({ posts: shaped, total, page: Number(page), limit: Number(limit) });
+    res.status(200).json({ posts: shaped, total, page: safePage, limit: safeLimit });
   } catch (err) {
     res.status(500).json({ message: "Error fetching posts: " + err.message });
   }

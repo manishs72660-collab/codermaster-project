@@ -1,2 +1,11 @@
 Dockerfile
+.dockerignore
+.env
+.env.*
+!.env.example
 node_modules
+dist
+coverage
+.git
+.gitignore
+npm-debug.log*

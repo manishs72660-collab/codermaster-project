@@ -10,6 +10,10 @@ const {
 const userProblem = require("../models/Userdetail");
 const { buildFullCode } = require("./userproblem");
 const { submissionQueue } = require("../queues/submissionQueue");
+const {
+  IST_TIME_ZONE,
+  calculateCurrentStreak,
+} = require("../utils/streak");
 
 // ==========================================
 // 🔥 STEP 3 UPDATED: ASYNC QUEUE SUBMISSION
@@ -418,7 +422,11 @@ const streak = async (req, res) => {
       {
         $project: {
           solvedDate: {
-            $dateToString: { format: "%Y-%m-%d", date: "$createdAt" }
+            $dateToString: {
+              format: "%Y-%m-%d",
+              date: "$createdAt",
+              timezone: IST_TIME_ZONE,
+            }
           }
         }
       },
@@ -430,24 +438,9 @@ const streak = async (req, res) => {
       return res.status(200).json({ streak: 0 });
     }
 
-    const dates = solvedDates.map((item) => item._id);
-
-    let expectedDate = new Date();
-    expectedDate.setUTCHours(0, 0, 0, 0);
-
-    let currentStreak = 0;
-
-    for (const dateStr of dates) {
-      const solvedDate = new Date(dateStr + "T00:00:00.000Z");
-      if (solvedDate.getTime() === expectedDate.getTime()) {
-        currentStreak++;
-        expectedDate.setUTCDate(expectedDate.getUTCDate() - 1);
-      } else if (solvedDate.getTime() > expectedDate.getTime()) {
-        continue;
-      } else {
-        break;
-      }
-    }
+    const currentStreak = calculateCurrentStreak(
+      solvedDates.map((item) => item._id)
+    );
 
     return res.status(200).json({ streak: currentStreak });
 

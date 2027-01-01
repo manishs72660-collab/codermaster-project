@@ -245,6 +245,30 @@ npm run dev   # http://localhost:5173
 - Frontend → <http://localhost:5173>
 - Backend → <http://localhost:3000> should return `{ "status": "Server is running" }`
 
+### Docker Compose
+
+From the repository root:
+
+```bash
+cp .env.example .env
+# Replace placeholders in .env before startup.
+docker compose up --build
+```
+
+- Frontend: <http://localhost:8080>
+- Backend: <http://localhost:3000>
+- MongoDB: `localhost:27017`
+- Redis: `localhost:6379`
+
+The Compose configuration starts one API service and one submission-worker service.
+The API has `RUN_WORKER=false` so queued jobs are processed only by the separate
+worker. Stop with `docker compose down`; add `-v` only when you intentionally
+want to remove the local MongoDB and Redis volumes.
+
+All credentials must be supplied through environment variables. No secret is
+included in the images. The frontend build consumes only `VITE_*` public
+configuration values; backend credentials remain in backend containers.
+
 ---
 
 ## 📁 Project Structure
@@ -281,6 +305,14 @@ codermaster-project/
 | `CONNECT_STRING` | Backend | MongoDB Atlas URI |
 | `RUN_WORKER` | Backend | `false` stops the API from starting the worker |
 | `ONLINECOMPILER_API_KEY` | Backend + separate worker | OnlineCompiler execution API key; never expose to the frontend |
+| `CLOUDINARY_CLOUD_NAME` | Backend | Cloudinary account cloud name |
+| `CLOUDINARY_API_KEY` | Backend | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Backend | Cloudinary API secret; never expose to the frontend |
+
+Legacy `CLOUDNAME`, `CLOUD_KEY`, `CLOUD_Secret`, and `CLOUD_SIGNATURE`
+variables remain accepted for existing deployments, but new configuration
+should use only `CLOUDINARY_*` names. Legacy support does not add credentials
+to the frontend or logs.
 | `SKIP_RATE_LIMIT` | Backend | Set `true` **only** for local load testing |
 | `VITE_API_URL` | Frontend | Production backend API URL (defaults to `https://codermaster-project.onrender.com`) |
 | `VITE_SOCKET_URL` | Frontend | Socket.io URL (defaults to `VITE_API_URL`; otherwise uses the production API URL or local `http://localhost:3000`) |

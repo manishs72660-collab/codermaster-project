@@ -2,6 +2,11 @@ const mongoose = require("mongoose");
 const User = require("../models/Userschema");
 const userProblem = require("../models/Userdetail");
 const Submission = require("../models/Submission");
+const {
+  IST_TIME_ZONE,
+  calculateCurrentStreak,
+  getIstYearRange,
+} = require("../utils/streak");
 
 // GET /profile/:userId  -> everything needed for header + stat cards
 const getUserProfile = async (req, res) => {
@@ -39,7 +44,7 @@ const getUserProfile = async (req, res) => {
         ]),
         userProblem.aggregate([
           { $match: { userId: userObjectId, status: "accepted" } },
-          { $project: { solvedDate: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } } } },
+          { $project: { solvedDate: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: IST_TIME_ZONE } } } },
           { $group: { _id: "$solvedDate" } },
           { $sort: { _id: -1 } },
         ]),
@@ -60,20 +65,9 @@ const getUserProfile = async (req, res) => {
     const rank = (higherRanked[0]?.count || 0) + 1;
 
     // streak calc
-    let currentStreak = 0;
-    if (streakDates.length) {
-      let expected = new Date();
-      expected.setUTCHours(0, 0, 0, 0);
-      for (const item of streakDates) {
-        const solvedDate = new Date(item._id + "T00:00:00.000Z");
-        if (solvedDate.getTime() === expected.getTime()) {
-          currentStreak++;
-          expected.setUTCDate(expected.getUTCDate() - 1);
-        } else if (solvedDate.getTime() > expected.getTime()) {
-          continue;
-        } else break;
-      }
-    }
+    const currentStreak = calculateCurrentStreak(
+      streakDates.map((item) => item._id)
+    );
 
     const acceptanceRate =
       totalSubmissions > 0
@@ -121,14 +115,13 @@ const getHeatmap = async (req, res) => {
       return res.status(400).json({ message: "Invalid user id" });
     }
 
-    const start = new Date(`${year}-01-01T00:00:00.000Z`);
-    const end = new Date(`${year + 1}-01-01T00:00:00.000Z`);
+    const { start, end } = getIstYearRange(year);
 
     const data = await Submission.aggregate([
       { $match: { userId: new mongoose.Types.ObjectId(userId), createdAt: { $gte: start, $lt: end } } },
       {
         $group: {
-          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: IST_TIME_ZONE } },
           count: { $sum: 1 },
         },
       },

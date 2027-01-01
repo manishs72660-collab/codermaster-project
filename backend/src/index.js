@@ -157,6 +157,7 @@ app.use("/discuss", discussionRouter);
 app.use("/mcq-contest", mcqrouter);
 app.use("/design", designSubmissionRoutes);
 app.use("/designprolem", designProblemRoutes);
+app.use("/design-problem", designProblemRoutes);
 app.use("/compiler", compilerRouter);
 
 // =========================================================

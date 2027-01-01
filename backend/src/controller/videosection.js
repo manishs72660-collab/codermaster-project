@@ -1,21 +1,17 @@
-const cloudinary = require('cloudinary').v2;
-
 const Problem = require("../models/problemschema");
 const SolutionVideo = require("../models/solutionvideo");
-
-// ================= CLOUDINARY CONFIG =================
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDNAME,
-  api_key: process.env.CLOUD_KEY,
-  api_secret:process.env.CLOUD_Secret
-});
+const {
+  configureCloudinary,
+  getCloudinaryConfig,
+} = require("../config/cloudinary");
 
 // ================= GENERATE SIGNATURE =================
 
 const generateUploadSignature = async (req, res) => {
 
   try {
+    const cloudinary = configureCloudinary();
+    const { cloudName, apiKey, apiSecret } = getCloudinaryConfig();
 
     const { problemId } = req.params;
 
@@ -52,7 +48,7 @@ const generateUploadSignature = async (req, res) => {
     const signature =
       cloudinary.utils.api_sign_request(
         uploadParams,
-        process.env.CLOUD_SIGNATURE
+        apiSecret
       );
 
     // SEND DATA TO FRONTEND
@@ -61,10 +57,9 @@ const generateUploadSignature = async (req, res) => {
       signature,
       timestamp,
       public_id: publicId,
-      api_key: process.env.CLOUD_KEY,
-      cloud_name: process.env.CLOUDNAME,
-      upload_url:
-        "https://api.cloudinary.com/v1_1/dl64jwdvp/video/upload"
+      api_key: apiKey,
+      cloud_name: cloudName,
+      upload_url: `https://api.cloudinary.com/v1_1/${cloudName}/video/upload`
     });
 
   } catch (error) {
@@ -86,6 +81,7 @@ const generateUploadSignature = async (req, res) => {
 const saveVideoMetadata = async (req, res) => {
 
   try {
+    const cloudinary = configureCloudinary();
 
     const {
       problemId,
@@ -202,6 +198,7 @@ const saveVideoMetadata = async (req, res) => {
 const deleteVideo = async (req, res) => {
 
   try {
+    const cloudinary = configureCloudinary();
 
     const { problemId } = req.params;
 

@@ -29,4 +29,5 @@ const Userproblem = new Schema({
 
 const userproblem = mongoose.model('userproblem',Userproblem);
 Userproblem.index({ userId: 1, status: 1, createdAt: -1 });
+Userproblem.index({ status: 1, userId: 1, problemId: 1 });
 module.exports = userproblem;

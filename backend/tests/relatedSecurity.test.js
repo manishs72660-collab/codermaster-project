@@ -61,8 +61,18 @@ const Post = {
     select() {
       return this;
     },
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
     lean: async () => [{ ...feedPost }],
   }),
+  countDocuments: async () => 1,
   findById: () => ({
     populate(_path, fields) {
       populatedFields.push(fields);

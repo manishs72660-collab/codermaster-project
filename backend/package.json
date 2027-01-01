@@ -10,6 +10,7 @@
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
     "worker": "node src/worker.js",
+    "test": "node --test tests/communityPagination.test.js tests/expensiveRateLimit.test.js tests/passwordSecurity.test.js tests/processorNotifications.test.js tests/ranking.test.js tests/relatedSecurity.test.js tests/runCode.test.js tests/securityControls.test.js tests/streak.test.js tests/submissionStatus.test.js",
     "test:pipeline": "node tests/pipeline.test.js"
   },
   "dependencies": {

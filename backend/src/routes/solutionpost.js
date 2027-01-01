@@ -1,6 +1,6 @@
 const express =require("express");
 const userAuth=require("../middleware/userauth");
-const {postSolution,getAllPosts,deletePost,getSinglePost}=require("../controller/solutinpost")
+const {postSolution,getAllPosts,deletePost,getSinglePost}=require("../controller/solutionpost")
 const postrouter=express.Router();
 
 

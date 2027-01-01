@@ -24,6 +24,7 @@ export default defineConfig({
       "/mcq-contest": "http://localhost:3000",
       "/design": "http://localhost:3000",
       "/designprolem": "http://localhost:3000",
+      "/design-problem": "http://localhost:3000",
       "/compiler": "http://localhost:3000",
       "/socket.io": {
         target: "http://localhost:3000",
