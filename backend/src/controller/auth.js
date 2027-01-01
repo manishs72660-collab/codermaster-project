@@ -577,6 +577,7 @@ const bootstrapAdmin = async (req, res) => {
       user: publicUser(user),
       message: "First admin created",
     });
+    
   } catch (err) {
     res.status(err.statusCode || 400).json({
       message: err.message,

@@ -5,11 +5,6 @@ const userProblem = require("../models/Userdetail"); // same model getUserProfil
 const client = require("../config/redis");
 const { createAccount, publicUser, normalizeEmail } = require("./auth");
 const bcrypt = require("bcrypt");
-// ^ If your project uses "bcryptjs" instead of "bcrypt", change the
-//   require above to: const bcrypt = require("bcryptjs");
-//   Check your User model's pre-save hook / auth.js to confirm which one
-//   is used for hashing signup passwords, and match it here so resend's
-//   password hash is compatible with your login comparison.
 const crypto = require("crypto");
 const CollegeRequest = require("../models/collegeRequest");
 const {
